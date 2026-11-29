@@ -1,0 +1,16 @@
+id: product-catalog-failure
+split: train
+inject:
+  kind: flag
+  name: productCatalogFailure
+  value: "on"
+ground_truth:
+  service: product-catalog
+  cause_group: code_error
+  subtype: "GetProduct падает для одного товара (OLJCESPC7Z)"
+  reference_actions:
+    - "проверить ошибки GetProduct в product-catalog"
+    - "выключить флаг / откатить изменение product-catalog"
+expected_symptoms:
+  - "ошибки product-catalog -> frontend, recommendation, checkout"
+  - "алерт HighErrorRate по product-catalog"

@@ -1,0 +1,12 @@
+# Общий LLM-прокси (решение 20): все стратегии, включая HolmesGPT, ходят в LLM через него,
+# расход токенов и время считаются в одном месте (spend logs / callbacks).
+model_list:
+  - model_name: gpt-5.4-mini
+    litellm_params:
+      model: openai/gpt-5.4-mini
+      api_key: os.environ/OPENAI_API_KEY
+litellm_settings:
+  drop_params: true
+  success_callback: ["vkr_usage_log.logger"]
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

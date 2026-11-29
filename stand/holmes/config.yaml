@@ -1,0 +1,19 @@
+# HolmesGPT (S6) на тех же источниках, что и платформа. Запуск — stand/holmes/ask.sh.
+# Модель идёт через общий LLM-прокси (решение 20): api_base задаётся в ask.sh.
+toolsets:
+  kubernetes/core:
+    enabled: true
+  kubernetes/logs:
+    enabled: true
+  prometheus/metrics:
+    enabled: true
+    config:
+      prometheus_url: http://localhost:9090
+  grafana/loki:
+    enabled: true
+    config:
+      api_url: http://localhost:3100
+  grafana/tempo:
+    enabled: true
+    config:
+      api_url: http://localhost:3200
