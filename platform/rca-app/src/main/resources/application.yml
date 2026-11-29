@@ -1,0 +1,42 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: rca-app
+  main:
+    banner-mode: off
+  ai:
+    mcp:
+      client:
+        name: vkr-rca-app
+        type: SYNC
+        request-timeout: 60s
+        toolcallback:
+          enabled: false
+        streamable-http:
+          connections:
+            telemetry:
+              url: ${VKR_MCP_URL:http://localhost:8091}
+
+vkr:
+  rca:
+    runs-dir: ${VKR_RUNS_DIR:../runs}
+    auto-investigate: ${VKR_AUTO_INVESTIGATE:false}
+    before: 15m
+    base: 1h
+    llm:
+      base-url: ${VKR_LLM_BASE_URL:https://api.openai.com/v1}
+      api-key: ${VKR_LLM_API_KEY:${OPENAI_API_KEY:}}
+      model: ${VKR_LLM_MODEL:gpt-5.4-mini}
+      reasoning-effort: ${VKR_LLM_REASONING_EFFORT:low}
+      # temperature не задана (null). gpt-5.4-mini принимает её только при reasoning-effort=none,
+      # иначе 400. Задать: VKR_RCA_LLM_TEMPERATURE=0 VKR_LLM_REASONING_EFFORT=none
+      timeout: 3m
+    limits:
+      max-steps: 12
+      max-input-tokens: 120000
+      max-time: 5m
+      reserve-tokens: 12000
+      stall-steps: 3
+      max-output-tokens: 4000

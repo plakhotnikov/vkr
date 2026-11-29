@@ -10,3 +10,11 @@
 # Задание на ВКР (персональные данные, хранится локально)
 /docs/vkr_assignment_draft.pdf
 /docs/vkr_latex_source.zip
+
+# Секреты и локальные артефакты стенда
+.env
+runs/
+target/
+.venv/
+__pycache__/
+*.pyc

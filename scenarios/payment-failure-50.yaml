@@ -1,0 +1,16 @@
+id: payment-failure-50
+split: train
+inject:
+  kind: flag
+  name: paymentFailure
+  value: 50%
+ground_truth:
+  service: payment
+  cause_group: code_error
+  subtype: "Charge возвращает ошибку (invalid token) на ~50% вызовов"
+  reference_actions:
+    - "проверить ошибки payment в логах и трассах"
+    - "откатить релиз payment или выключить проблемную функцию"
+expected_symptoms:
+  - "ошибки payment -> checkout -> frontend (ребро checkout -> payment с failed > 0)"
+  - "алерт HighErrorRate по payment и/или checkout"

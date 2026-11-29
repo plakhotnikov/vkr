@@ -1,0 +1,35 @@
+server:
+  port: 8091
+
+spring:
+  application:
+    name: telemetry-mcp
+  main:
+    banner-mode: off
+  ai:
+    mcp:
+      server:
+        name: vkr-telemetry
+        version: 0.1.0
+        protocol: STREAMABLE
+        type: SYNC
+        instructions: >
+          Read-only access to telemetry of the incident's Kubernetes namespace: Prometheus metrics,
+          Loki logs, Tempo traces, Kubernetes objects/events, service graph and Alertmanager alerts.
+          Times: ISO-8601, unix seconds or relative to the incident window end like '-15m'.
+          Queries never look past the end of the incident window.
+        capabilities:
+          resource: false
+          prompt: false
+          completion: false
+
+vkr:
+  telemetry:
+    cluster: kind-vkr
+    namespace: otel-demo
+    prometheus-url: http://localhost:9090
+    loki-url: http://localhost:3100
+    tempo-url: http://localhost:3200
+    alertmanager-url: http://localhost:9093
+    kube-context: kind-vkr
+    max-result-chars: 6000
