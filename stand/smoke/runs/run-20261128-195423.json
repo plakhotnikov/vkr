@@ -1,0 +1,416 @@
+{
+  "started_at": "2026-11-28T17:53:33.150923+00:00",
+  "model": "gpt-5-mini",
+  "question": "Пришёл алерт: растёт доля ошибок на frontend за последние 15 минут. Найди причину.",
+  "steps": [
+    {
+      "step": 1,
+      "usage": {
+        "completion_tokens": 216,
+        "prompt_tokens": 5455,
+        "total_tokens": 5671,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 192,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 0
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "list_datasources",
+          "arguments": "{\"limit\":100}",
+          "result_chars": 325,
+          "result_head": "{\"datasources\":[{\"id\":2,\"uid\":\"webstore-traces\",\"name\":\"Jaeger\",\"type\":\"jaeger\",\"isDefault\":false},{\"id\":3,\"uid\":\"webstore-logs\",\"name\":\"OpenSearch\",\"type\":\"grafana-opensearch-datasource\",\"isDefault\":false},{\"id\":1,\"uid\":\"webstore-metrics\",\"name\":\"Prometheus\",\"type\":\"prometheus\",\"isDefault\":true}],\"total\":3,\"hasMore\":false}"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "usage": {
+        "completion_tokens": 251,
+        "prompt_tokens": 5584,
+        "total_tokens": 5835,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 192,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 5248
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "list_prometheus_metric_names",
+          "arguments": "{\"datasourceUid\":\"webstore-metrics\",\"limit\":200,\"regex\":\".*(http|request|error|status).*\",\"startRfc3339\":\"now-1h\"}",
+          "result_chars": 8880,
+          "result_head": "[\"apiserver_audit_requests_rejected_total\",\"apiserver_current_inflight_requests\",\"apiserver_current_inqueue_requests\",\"apiserver_delegated_authn_request_duration_seconds_bucket\",\"apiserver_delegated_authn_request_duration_seconds_count\",\"apiserver_delegated_authn_request_duration_seconds_sum\",\"apiserver_delegated_authn_request_total\",\"apiserver_delegated_authz_request_duration_seconds_bucket\",\"apiserver_delegated_authz_request_duration_seconds_count\",\"apiserver_delegated_authz_request_duration_s"
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "usage": {
+        "completion_tokens": 168,
+        "prompt_tokens": 7405,
+        "total_tokens": 7573,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 128,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 5376
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "list_prometheus_label_values",
+          "arguments": "{\"datasourceUid\":\"webstore-metrics\",\"labelName\":\"service\",\"limit\":200}",
+          "result_chars": 12,
+          "result_head": "[\"kube-dns\"]"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "usage": {
+        "completion_tokens": 366,
+        "prompt_tokens": 7459,
+        "total_tokens": 7825,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 320,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 7296
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "query_prometheus",
+          "arguments": "{\"datasourceUid\":\"webstore-metrics\",\"endTime\":\"now\",\"expr\":\"nginx_requests_total\",\"queryType\":\"instant\"}",
+          "result_chars": 1076,
+          "result_head": "{\"data\":[{\"metric\":{\"__name__\":\"nginx_requests_total\",\"host_name\":\"otel-collector-agent-cdvlw\",\"instance\":\"otel-demo.image-provider-5697b8fb68-rxmd8.image-provider\",\"job\":\"opentelemetry-demo/image-provider\",\"k8s_container_name\":\"image-provider\",\"k8s_deployment_name\":\"image-provider\",\"k8s_namespace_name\":\"otel-demo\",\"k8s_node_name\":\"vkr-control-plane\",\"k8s_pod_name\":\"image-provider-5697b8fb68-rxmd8\",\"k8s_replicaset_name\":\"image-provider-5697b8fb68\",\"service_instance_id\":\"otel-demo.image-provider-"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "usage": {
+        "completion_tokens": 244,
+        "prompt_tokens": 7923,
+        "total_tokens": 8167,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 192,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 7296
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/services\",\"jq\":\".data[:50]\",\"method\":\"GET\"}",
+          "result_chars": 285,
+          "result_head": "{\"status\":200,\"headers\":{\"Content-Type\":\"application/json\"},\"data\":[\"currency\",\"email\",\"fraud-detection\",\"payment\",\"frontend-proxy\",\"image-provider\",\"cart\",\"accounting\",\"quote\",\"load-generator\",\"shipping\",\"checkout\",\"product-catalog\",\"flagd\",\"jaeger\",\"frontend\",\"ad\",\"recommendation\"]}"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "usage": {
+        "completion_tokens": 114,
+        "prompt_tokens": 8048,
+        "total_tokens": 8162,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 7808
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/traces?service=frontend&limit=20\",\"jq\":\".data.traces[] | {id: .traceID, start: .spans[0].startTime, duration: .duration, span_count: (.spans|length), services: ([.spans[].process.serviceName] | unique), root_span: .spans[0].operationName}\",\"method\":\"GET\"}",
+          "result_chars": 87,
+          "result_head": "apply jq expression: expected an object but got: array ([{\"processes\":{\"p1\":{\"ser ...])"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "usage": {
+        "completion_tokens": 117,
+        "prompt_tokens": 8197,
+        "total_tokens": 8314,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 7936
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/traces?service=frontend&limit=20\",\"jq\":\".data.traces[:20] | map({id: .traceID, start: .spans[0].startTime, duration: .duration, span_count: (.spans|length), services: ([.spans[].process.serviceName] | unique), root_span: .spans[0].operationName})\",\"method\":\"GET\"}",
+          "result_chars": 87,
+          "result_head": "apply jq expression: expected an object but got: array ([{\"processes\":{\"p1\":{\"ser ...])"
+        }
+      ]
+    },
+    {
+      "step": 8,
+      "usage": {
+        "completion_tokens": 111,
+        "prompt_tokens": 8349,
+        "total_tokens": 8460,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 8192
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/traces?service=frontend&limit=10\",\"jq\":\".[] | {id: .traceID, start: .spans[0].startTime, duration: .duration, span_count: (.spans|length), services: ([.spans[].process.serviceName] | unique), root_span: .spans[0].operationName}\",\"method\":\"GET\"}",
+          "result_chars": 87,
+          "result_head": "apply jq expression: expected an object but got: array ([{\"processes\":{\"p1\":{\"ser ...])"
+        }
+      ]
+    },
+    {
+      "step": 9,
+      "usage": {
+        "completion_tokens": 56,
+        "prompt_tokens": 8495,
+        "total_tokens": 8551,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 8320
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/traces?service=frontend&limit=10\",\"method\":\"GET\",\"jq\":\".[0:10]\"}",
+          "result_chars": 87,
+          "result_head": "apply jq expression: expected an array but got: object ({\"data\":[{\"processes\":{\"p ...})"
+        }
+      ]
+    },
+    {
+      "step": 10,
+      "usage": {
+        "completion_tokens": 117,
+        "prompt_tokens": 8585,
+        "total_tokens": 8702,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 8320
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/traces?service=frontend&limit=10\",\"method\":\"GET\",\"jq\":\".data.traces[:10] | map({id: .traceID, start: .spans[0].startTime, duration: .duration, span_count: (.spans|length), services: ([.spans[].process.serviceName] | unique), root_span: .spans[0].operationName})\"}",
+          "result_chars": 87,
+          "result_head": "apply jq expression: expected an object but got: array ([{\"processes\":{\"p1\":{\"ser ...])"
+        }
+      ]
+    },
+    {
+      "step": 11,
+      "usage": {
+        "completion_tokens": 479,
+        "prompt_tokens": 8737,
+        "total_tokens": 9216,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 320,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 8576
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/traces?service=frontend&limit=20\",\"method\":\"GET\",\"jq\":\".data.data.traces[:10] | map({id: .traceID, start: .spans[0].startTime, duration: .duration, span_count: (.spans|length), services: ([.spans[].process.serviceName] | unique), root_span: .spans[0].operationName, spans: (.spans[:5] | map({operation: .operationName, service: .process.serviceName, duration: .duration, tags: .tags}))})\"}",
+          "result_chars": 87,
+          "result_head": "apply jq expression: expected an object but got: array ([{\"processes\":{\"p1\":{\"ser ...])"
+        }
+      ]
+    },
+    {
+      "step": 12,
+      "usage": {
+        "completion_tokens": 46,
+        "prompt_tokens": 8925,
+        "total_tokens": 8971,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 8576
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/services\",\"method\":\"GET\",\"jq\":\".data[:20]\"}",
+          "result_chars": 285,
+          "result_head": "{\"status\":200,\"headers\":{\"Content-Type\":\"application/json\"},\"data\":[\"load-generator\",\"shipping\",\"checkout\",\"product-catalog\",\"flagd\",\"jaeger\",\"frontend\",\"ad\",\"recommendation\",\"currency\",\"email\",\"fraud-detection\",\"payment\",\"frontend-proxy\",\"image-provider\",\"cart\",\"accounting\",\"quote\"]}"
+        }
+      ]
+    },
+    {
+      "step": 13,
+      "usage": {
+        "completion_tokens": 440,
+        "prompt_tokens": 9050,
+        "total_tokens": 9490,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 384,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 8832
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "list_prometheus_label_names",
+          "arguments": "{\"datasourceUid\":\"webstore-metrics\",\"matches\":[\"http_server_request_duration_seconds_count\"],\"limit\":200,\"startRfc3339\":\"now-1h\"}",
+          "result_chars": 425,
+          "result_head": "[\"__name__\",\"error_type\",\"host_name\",\"http_request_method\",\"http_response_status_code\",\"http_route\",\"instance\",\"job\",\"k8s_container_name\",\"k8s_daemonset_name\",\"k8s_deployment_name\",\"k8s_namespace_name\",\"k8s_node_name\",\"k8s_pod_name\",\"k8s_replicaset_name\",\"network_protocol_name\",\"network_protocol_version\",\"server_address\",\"server_port\",\"service_instance_id\",\"service_name\",\"service_namespace\",\"service_version\",\"url_scheme\"]"
+        }
+      ]
+    },
+    {
+      "step": 14,
+      "usage": {
+        "completion_tokens": 56,
+        "prompt_tokens": 9219,
+        "total_tokens": 9275,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 0,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 8832
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "query_prometheus",
+          "arguments": "{\"datasourceUid\":\"webstore-metrics\",\"expr\":\"sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count[15m]))\",\"endTime\":\"now\",\"queryType\":\"instant\"}",
+          "result_chars": 867,
+          "result_head": "{\"data\":[{\"metric\":{\"http_response_status_code\":\"200\"},\"value\":[1795888458.317,\"1.0273218568050677\"]},{\"metric\":{\"http_response_status_code\":\"500\"},\"value\":[1795888458.317,\"0\"]},{\"metric\":{\"http_response_status_code\":\"308\"},\"value\":[1795888458.317,\"0.018609954288801692\"]},{\"metric\":{\"http_response_status_code\":\"422\"},\"value\":[1795888458.317,\"0.0014315349452924378\"]}],\"exploreUrl\":\"http://localhost:3000/grafana/explore?panes=%7B%22a%22%3A%7B%22datasource%22%3A%22webstore-metrics%22%2C%22queries%2"
+        }
+      ]
+    },
+    {
+      "step": 15,
+      "usage": {
+        "completion_tokens": 435,
+        "prompt_tokens": 9651,
+        "total_tokens": 10086,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 320,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 9088
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-logs/otel-logs-*/_search?q=service:frontend%20AND%20level:error&size=20\",\"method\":\"GET\",\"jq\":\".hits.hits[] | {ts: ._source.timestamp, message: ._source.message, exception: ._source.exception, service: ._source.service, pod: ._source.kubernetes.pod_name}\"}",
+          "result_chars": 87,
+          "result_head": "{\"status\":200,\"headers\":{\"Content-Type\":\"application/json; charset=UTF-8\"},\"data\":null}"
+        }
+      ]
+    }
+  ],
+  "stop_reason": "max_steps",
+  "elapsed_s": 50.4,
+  "prompt_tokens_total": 121082,
+  "completion_tokens_total": 3216
+}

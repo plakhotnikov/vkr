@@ -10,3 +10,6 @@
 # Задание на ВКР (персональные данные, хранится локально)
 /docs/vkr_assignment_draft.pdf
 /docs/vkr_latex_source.zip
+
+# Секреты стенда (ключи LLM)
+.env

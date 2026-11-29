@@ -1,0 +1,40 @@
+# Сервисы платформы, работающие на хосте рядом с kind-кластером:
+#   litellm      — общий LLM-прокси (OpenAI), порт 4000;
+#   mcp-grafana  — MCP-сервер поверх Grafana стенда, порт 8000 (streamable HTTP, путь /mcp).
+# Перед запуском: stand/.env с OPENAI_API_KEY и port-forward Grafana (см. README.md).
+services:
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.108.20
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    env_file:
+      - path: .env
+        required: false   # без ключа поднимется только mcp-grafana
+    environment:
+      # Прокси хоста для выхода к OpenAI; пусто — без прокси.
+      HTTPS_PROXY: ${LLM_HTTPS_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1,host.docker.internal
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    ports:
+      - "127.0.0.1:4000:4000"
+
+  mcp-grafana:
+    image: grafana/mcp-grafana:2.3.0
+    # Только чтение. Отдельных инструментов для Jaeger и OpenSearch нет: проверяем,
+    # хватает ли общих (datasource, query, api) — это часть проверки реализуемости.
+    command:
+      - "-t"
+      - "streamable-http"
+      - "-address"
+      - "0.0.0.0:8000"
+      - "-allowed-hosts"
+      - "*"
+      - "-disable-write"
+      - "-enabled-tools"
+      - "search,datasource,prometheus,query,runpanelquery,api,alerting,dashboard,navigation"
+    environment:
+      # Grafana демо: анонимный доступ с ролью Admin, ключ не нужен.
+      GRAFANA_URL: http://host.docker.internal:3000/grafana
+      GRAFANA_USAGE_STATS: disabled   # не отправлять статистику в Grafana Labs
+    ports:
+      - "127.0.0.1:8000:8000"

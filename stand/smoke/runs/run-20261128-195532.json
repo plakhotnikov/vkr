@@ -1,0 +1,193 @@
+{
+  "started_at": "2026-11-28T17:54:40.273923+00:00",
+  "model": "gpt-5-mini",
+  "question": "Пришёл алерт: растёт доля ошибок на frontend за последние 15 минут. Найди причину.",
+  "steps": [
+    {
+      "step": 1,
+      "usage": {
+        "completion_tokens": 216,
+        "prompt_tokens": 5597,
+        "total_tokens": 5813,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 192,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 0
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "list_datasources",
+          "arguments": "{\"limit\":100}",
+          "result_chars": 325,
+          "result_head": "{\"datasources\":[{\"id\":2,\"uid\":\"webstore-traces\",\"name\":\"Jaeger\",\"type\":\"jaeger\",\"isDefault\":false},{\"id\":3,\"uid\":\"webstore-logs\",\"name\":\"OpenSearch\",\"type\":\"grafana-opensearch-datasource\",\"isDefault\":false},{\"id\":1,\"uid\":\"webstore-metrics\",\"name\":\"Prometheus\",\"type\":\"prometheus\",\"isDefault\":true}],\"total\":3,\"hasMore\":false}"
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "usage": {
+        "completion_tokens": 457,
+        "prompt_tokens": 5726,
+        "total_tokens": 6183,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 384,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 5376
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "query_prometheus",
+          "arguments": "{\"datasourceUid\":\"webstore-metrics\",\"endTime\":\"now\",\"expr\":\"sum by (span_name) (rate(traces_span_metrics_calls_total{service_name=\\\"frontend\\\", status_code=\\\"STATUS_CODE_ERROR\\\"}[15m]))\",\"queryType\":\"instant\"}",
+          "result_chars": 1945,
+          "result_head": "{\"data\":[{\"metric\":{\"span_name\":\"GET /api/recommendations\"},\"value\":[1795888490.679,\"0\"]},{\"metric\":{\"span_name\":\"GET /api/products/[productId]/index\"},\"value\":[1795888490.679,\"0\"]},{\"metric\":{\"span_name\":\"POST /api/checkout\"},\"value\":[1795888490.679,\"0\"]},{\"metric\":{\"span_name\":\"oteldemo.CheckoutService/PlaceOrder\"},\"value\":[1795888490.679,\"0.0016365503865920518\"]},{\"metric\":{\"span_name\":\"oteldemo.CartService/GetCart\"},\"value\":[1795888490.679,\"0\"]},{\"metric\":{\"span_name\":\"tcp.connect\"},\"value\":"
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "usage": {
+        "completion_tokens": 238,
+        "prompt_tokens": 6520,
+        "total_tokens": 6758,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 192,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 5504
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/services\",\"jq\":\".data[]\"}",
+          "result_chars": 285,
+          "result_head": "{\"status\":200,\"headers\":{\"Content-Type\":\"application/json\"},\"data\":[\"recommendation\",\"currency\",\"email\",\"fraud-detection\",\"payment\",\"frontend-proxy\",\"image-provider\",\"cart\",\"accounting\",\"quote\",\"load-generator\",\"shipping\",\"checkout\",\"product-catalog\",\"flagd\",\"jaeger\",\"frontend\",\"ad\"]}"
+        }
+      ]
+    },
+    {
+      "step": 4,
+      "usage": {
+        "completion_tokens": 503,
+        "prompt_tokens": 6639,
+        "total_tokens": 7142,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 384,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 6400
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/traces?service=frontend&limit=20&lookback=15m\",\"jq\":\".data[] | select(.spans[]?.tags[]? | select(.key==\\\"error\\\" and (.value == true or .value == \\\"true\\\"))) | {traceID, spans: [.spans[] | {operationName, processID, tags}], processes: .processes}\"}",
+          "result_chars": 12035,
+          "result_head": "{\"status\":200,\"headers\":{\"Content-Type\":\"application/json\"},\"data\":[{\"processes\":{\"p1\":{\"serviceName\":\"frontend-proxy\",\"tags\":[{\"key\":\"container.image.name\",\"type\":\"string\",\"value\":\"ghcr.io/open-telemetry/demo\"},{\"key\":\"container.image.tag\",\"type\":\"string\",\"value\":\"3.1.0-frontend-proxy\"},{\"key\":\"host.name\",\"type\":\"string\",\"value\":\"otel-collector-agent-cdvlw\"},{\"key\":\"k8s.cluster.uid\",\"type\":\"string\",\"value\":\"84c4bc51-d377-43fb-8b84-218011cd4397\"},{\"key\":\"k8s.container.name\",\"type\":\"string\",\"valu"
+        }
+      ]
+    },
+    {
+      "step": 5,
+      "usage": {
+        "completion_tokens": 322,
+        "prompt_tokens": 10376,
+        "total_tokens": 10698,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 192,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 6528
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-traces/api/traces?service=frontend&limit=50&lookback=15m\",\"jq\":\".data[] | {traceID, spans: [.spans[] | select(.tags[]? | select(.key==\\\"error\\\" and (.value == true or .value == \\\"true\\\"))) | {operationName, processID, tags: [.tags[] | {key,value}]} ] } | select(.spans|length>0)\"}",
+          "result_chars": 5728,
+          "result_head": "{\"status\":200,\"headers\":{\"Content-Type\":\"application/json\"},\"data\":{\"spans\":[{\"operationName\":\"router frontend egress\",\"processID\":\"p1\",\"tags\":[{\"key\":\"otel.scope.name\",\"value\":\"envoy\"},{\"key\":\"otel.scope.version\",\"value\":\"b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL\"},{\"key\":\"component\",\"value\":\"proxy\"},{\"key\":\"http.protocol\",\"value\":\"HTTP/1.1\"},{\"key\":\"http.status_code\",\"value\":\"422\"},{\"key\":\"peer.address\",\"value\":\"10.96.130.240:8080\"},{\"key\":\"response_flags\",\"value\""
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "usage": {
+        "completion_tokens": 505,
+        "prompt_tokens": 11996,
+        "total_tokens": 12501,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 384,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 10240
+        }
+      },
+      "tool_calls": [
+        {
+          "name": "grafana_api_request",
+          "arguments": "{\"endpoint\":\"/api/datasources/proxy/uid/webstore-logs/otel-logs-*/_search?q=traceId:fac5be066cb52cdd5f1c2be13ba3d0d4&size=50\",\"jq\":\".hits.hits[]?._source | {timestamp: .\\\"@timestamp\\\", service: .resource.service.name, severity: .severity.text, body: .body, traceId: .traceId}\"}",
+          "result_chars": 4869,
+          "result_head": "{\"status\":200,\"headers\":{\"Content-Type\":\"application/json; charset=UTF-8\"},\"data\":[{\"body\":\"User caa4d852-eb54-11f1-8092-d287e1db63e8 adding 4 of product OLJCESPC7Z to cart\",\"service\":null,\"severity\":\"INFO\",\"timestamp\":\"2026-11-28T17:54:43.47854464Z\",\"traceId\":\"fac5be066cb52cdd5f1c2be13ba3d0d4\"},{\"body\":\"User caa4d852-eb54-11f1-8092-d287e1db63e8 adding 4 of product OLJCESPC7Z to cart\",\"service\":null,\"severity\":\"INFO\",\"timestamp\":\"2026-11-28T17:54:43.47854464Z\",\"traceId\":\"fac5be066cb52cdd5f1c2be1"
+        }
+      ]
+    },
+    {
+      "step": 7,
+      "usage": {
+        "completion_tokens": 2469,
+        "prompt_tokens": 14116,
+        "total_tokens": 16585,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": 0,
+          "audio_tokens": 0,
+          "reasoning_tokens": 1024,
+          "rejected_prediction_tokens": 0
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": 0,
+          "cache_write_tokens": null,
+          "cached_tokens": 11776
+        }
+      },
+      "tool_calls": [],
+      "answer": "Коротко: по данным метрик, трассировок и логов — рост ошибок на frontend связан с провалом Checkout → Payment (Invalid token) и как следствие frontend возвращает 422. Ниже — до 3 гипотез с доказательствами и что быстро проверить.\n\n1) Основная гипотеза — ошибка в платёжном потоке: невалидный платёжный токен в PaymentService вызывает отказ оплаты, Checkout/PlaceOrder падает и frontend возвращает 422.\n- Сервис/компоненты: payment (PaymentService/Charge), checkout (oteldemo.CheckoutService/PlaceOrder), frontend (api /api/checkout).\n- На чём основано (конкретные данные):\n  - Prometheus: у span_name = \"oteldemo.CheckoutService/PlaceOrder\" и \"executing api route (pages) /api/checkout\" есть ненулевой rate ошибок за 15m: 0.0016365503865920518 (запрос: sum by (span_name) (rate(traces_span_metrics_calls_total{service_name=\"frontend\", status_code=\"STATUS_CODE_ERROR\"}[15m]))).\n  - Jaeger (traceID fac5be066cb52cdd5f1c2be13ba3d0d4): span oteldemo.PaymentService/Charge и oteldemo.CheckoutService/PlaceOrder имеют otel.status_description / grpc.error_message = \"Payment request failed. Invalid token. demo.user_context.loyalty_level=gold\" и otel.status_code=ERROR; frontend-proxy/egress span содержит http.status_code = 422.\n  - OpenSearch логи (по тому же traceId) содержат warn: \"Payment request failed. Invalid token. demo.user_context.loyalty_level=gold\" и запись о POST /api/checkout 422.\n- Что проверить (порядок, конкретные запросы):\n  1. Посмотреть больше трасс за последние 15–30 минут для service=payment и service=checkout и фильтровать по сообщению/тегу \"Invalid token\" в Jaeger: /api/datasources/proxy/uid/webstore-traces/api/traces?service=payment&lookback=30m (jq фильтр по tags содержащим текст \"Invalid token\").\n  2. Поиск логов в OpenSearch за последние 15 минут по тексту \"Invalid token\" или POST /api/checkout: /api/datasources/proxy/uid/webstore-logs/otel-logs-*/_search?q=body:\"Payment request failed. Invalid token\"&size=100 (узнать масштабы и частоту).\n  3. Проверить недавние деплои/изменения в сервисах payment/checkout/frontend (time window совпадает с началом роста ошибок).\n  4. На стороне payment — проверить интеграцию с платёжным шлюзом / валидацию токенов (лог ошибок, метрики ошибок upstream).\n\n2) Альтернативная гипотеза — ошибки связаны с тестовым/синтетическим трафиком (тестовый пользователь/скрипт отправляет некорректный/истекший токен), из‑за чего виден всплеск ошибок, но не обязательно баг в прод‑бизнес логике.\n- Сервис/компоненты: тот же путь Checkout→Payment, но причина — synthetic clients / load-generator.\n- На чём основано:\n  - Jaeger span содержит тег user_agent.synthetic.type = \"test\" в нескольких спанах (в trace выше встречается этот тег).\n  - Сообщение ошибки содержит demo.user_context.loyalty_level=gold — выглядит как тестовый/демо-контекст.\n  - Логи показывают однотипную причину \"Invalid token\" для этого traceId.\n- Что проверить:\n  1. Подсчитать, какая доля ошибок идёт с тегом user_agent.synthetic.type=test (Jaeger traces / логирование) — если большая доля, возможно упал тестовый сценарий.\n  2. Отключить/ограничить синтетический трафик на короткий период и посмотреть, упадёт ли rate ошибок (Prometheus запрос как в начале, но фильтровать по span/label, либо в Jaeger искать по тегу).\n  3. Проверить конфигурацию/секреты, которыми пользуется load-generator (token generation).\n\n3) Вспомогательная гипотеза — frontend маппит ошибку из backend как 422 (business error) — возможно 정상ная бизнес-валидация, а не «краш» сервиса; рост ошибок — из-за увеличения числа платёжных отказов (например, тестовая карта) а не SLA-проблемы.\n- Сервис/компоненты: frontend (маршрутизация/преобразование кода ошибки), backend payment.\n- На чём основано:\n  - frontend-proxy span показывает http.status_code 422 (Jaeger) и лог POST /api/checkout 422 (OpenSearch) — это не 5xx, а 4xx (business decline).\n  - Traces показывают, что upstream (payment) вернул ошибку с описанием \"Invalid token\" — корректно интерпретируемую как отказ оплаты.\n- Что проверить:\n  1. Сгруппировать ошибки по HTTP кодам в Prometheus/логах — выросли ли 4xx (422) или также 5xx.\n  2. Проанализировать входящие request body/headers для отклонённых запросов (логи frontend-proxy содержат строки с request/IDs — посмотреть payloads, если логируются).\n  3. Проверить, были ли изменения в правилах валидации на frontend (какие коды возвращаются при ошибках Payment).\n\nРезюме с быстрыми шагами прямо сейчас\n- Просмотреть ещё трасс с ошибками в Jaeger для service=payment и service=checkout (lookback 30m) и посчитать частоту \"Invalid token\".\n- Поискать в OpenSearch последние 30m по тексту \"Invalid token\" и по POST /api/checkout, посмотреть масштаб (/_search?q=body:\"Invalid token\" и q=body:\"POST /api/checkout 422\").\n- Проверить недавние деплои/секреты для payment, и статус внешнего платёжного шлюза (если есть).\n- Если хотите — выполню следующие запросы и соберу сводку (1) все трассы за 30m с тегом \"Invalid token\", (2) количество логов за 30m с этой фразой, (3) агрегацию ошибок по span_name за 15–60m. Какой из трёх сделать первым?"
+    }
+  ],
+  "elapsed_s": 51.9,
+  "prompt_tokens_total": 60970,
+  "completion_tokens_total": 4710
+}

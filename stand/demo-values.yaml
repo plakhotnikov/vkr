@@ -1,0 +1,45 @@
+# Переопределения чарта open-telemetry/opentelemetry-demo для стенда ВКР.
+# Хранилища — как в демо: Prometheus (метрики), Jaeger (трассировки), OpenSearch (логи).
+components:
+  # AI-функции самого магазина: к диагностике не относятся, экономим память.
+  agent:
+    enabled: false
+  chatbot:
+    enabled: false
+  mcp:
+    enabled: false
+  telemetry-docs:
+    enabled: false
+  # Нагрузка нужна для симптомов. Браузерный трафик (Playwright) выключен — он тяжёлый.
+  # Список env заменяет дефолтный целиком, поэтому повторяем все переменные.
+  load-generator:
+    env:
+      - name: LOCUST_WEB_HOST
+        value: "0.0.0.0"
+      - name: LOCUST_WEB_PORT
+        value: "8089"
+      - name: LOCUST_USERS
+        value: "5"
+      - name: LOCUST_HOST
+        value: http://frontend-proxy:8080
+      - name: LOCUST_HEADLESS
+        value: "false"
+      - name: LOCUST_AUTOSTART
+        value: "true"
+      - name: LOCUST_BROWSER_TRAFFIC_ENABLED
+        value: "false"
+      - name: PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION
+        value: python
+      - name: FLAGD_HOST
+        value: flagd
+      - name: FLAGD_PORT
+        value: "8013"
+      - name: FLAGD_OFREP_PORT
+        value: "8016"
+      - name: OTEL_EXPORTER_OTLP_ENDPOINT
+        value: http://$(OTEL_COLLECTOR_NAME):4317
+      - name: OTEL_RESOURCE_ATTRIBUTES_EXTRA
+        value: service.criticality=low
+    resources:
+      limits:
+        memory: 600Mi

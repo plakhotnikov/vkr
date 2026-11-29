@@ -1,0 +1,13 @@
+# Кластер стенда ВКР: один узел, доступ к сервисам через port-forward.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: vkr
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      # Демо тянет ~25 образов разом: без этого kubelet упирается в "pull QPS exceeded".
+      - |
+        kind: KubeletConfiguration
+        registryPullQPS: 50
+        registryBurst: 100
+        serializeImagePulls: false   # иначе образы качаются строго по одному

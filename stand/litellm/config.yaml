@@ -1,0 +1,14 @@
+# LiteLLM-прокси: единая точка доступа к LLM для всех стратегий и HolmesGPT (решение 20).
+# Любое имя модели пробрасывается в OpenAI как есть: gpt-..., o-... и т. д.
+model_list:
+  - model_name: "*"
+    litellm_params:
+      model: "openai/*"
+      api_key: os.environ/OPENAI_API_KEY
+
+litellm_settings:
+  drop_params: true          # не падать на параметрах, которые модель не поддерживает
+  request_timeout: 300
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
