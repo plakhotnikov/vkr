@@ -1,0 +1,168 @@
+# OpenTelemetry Demo (чарт 0.42.8, демо 3.1.0) для стенда ВКР.
+# Отличия от значений по умолчанию:
+#   * трассировки -> Tempo, логи -> Loki, метрики -> Prometheus (как в архитектуре ВКР);
+#   * Jaeger, OpenSearch, Grafana и ИИ-компоненты демо выключены ради памяти;
+#   * в Collector добавлен servicegraph — рёбра графа сервисов из трассировок (решение 11);
+#   * включён Alertmanager с правилами и webhook на платформу (решение 7).
+
+components:
+  # Встроенные в демо LLM-компоненты не нужны: LLM-часть — наша платформа.
+  agent: {enabled: false}
+  chatbot: {enabled: false}
+  mcp: {enabled: false}
+  telemetry-docs: {enabled: false}
+  opamp-server: {enabled: false}
+  load-generator:
+    env:
+      - name: LOCUST_WEB_HOST
+        value: "0.0.0.0"
+      - name: LOCUST_WEB_PORT
+        value: "8089"
+      - name: LOCUST_USERS
+        value: "5"
+      - name: LOCUST_SPAWN_RATE
+        value: "1"
+      - name: LOCUST_HOST
+        value: http://frontend-proxy:8080
+      - name: LOCUST_HEADLESS
+        value: "false"
+      - name: LOCUST_AUTOSTART
+        value: "true"
+      - name: LOCUST_BROWSER_TRAFFIC_ENABLED
+        value: "false"
+      - name: PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION
+        value: python
+      - name: FLAGD_HOST
+        value: flagd
+      - name: FLAGD_PORT
+        value: "8013"
+      - name: FLAGD_OFREP_PORT
+        value: "8016"
+      - name: OTEL_EXPORTER_OTLP_ENDPOINT
+        value: http://$(OTEL_COLLECTOR_NAME):4317
+    resources:
+      limits:
+        memory: 600Mi
+
+jaeger: {enabled: false}
+opensearch: {enabled: false}
+grafana: {enabled: false}
+
+opentelemetry-collector:
+  config:
+    exporters:
+      otlp_grpc/tempo:
+        endpoint: tempo:4317
+        tls:
+          insecure: true
+        sending_queue:
+          batch: {}
+      otlp_http/loki:
+        endpoint: http://loki:3100/otlp
+        tls:
+          insecure: true
+        sending_queue:
+          batch: {}
+    connectors:
+      span_metrics: {}
+      service_graph:
+        latency_histogram_buckets: [5ms, 10ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 5s, 10s]
+        dimensions: []
+        store:
+          ttl: 10s
+          max_items: 5000
+        # Вызовы во внешние системы (Kafka, БД, Valkey) без инструментированной
+        # серверной стороны — виртуальные вершины (проверка из журнала решений).
+        virtual_node_peer_attributes:
+          - db.system.name
+          - db.system
+          - messaging.system
+          - peer.service
+          - server.address
+    service:
+      # opamp-server выключен: расширение opamp остаётся объявленным, но не запускается.
+      extensions: [health_check]
+      pipelines:
+        traces:
+          exporters: [otlp_grpc/tempo, span_metrics, service_graph]
+        metrics:
+          receivers: [otlp, kafkametrics, span_metrics, service_graph, prometheus/ad]
+          exporters: [otlp_http/prometheus]
+        logs:
+          exporters: [otlp_http/loki]
+        profiles:
+          exporters: [debug]
+
+prometheus:
+  alertmanager:
+    enabled: true
+    fullnameOverride: alertmanager
+    persistence:
+      enabled: false
+    resources:
+      limits:
+        memory: 100Mi
+    config:
+      global:
+        resolve_timeout: 5m
+      route:
+        receiver: vkr-platform
+        group_by: [alertname, service_name]
+        group_wait: 30s
+        group_interval: 2m
+        repeat_interval: 1h
+      receivers:
+        - name: vkr-platform
+          webhook_configs:
+            # Приёмник платформы на хосте (kind в Docker Desktop видит хост по этому имени).
+            - url: http://host.docker.internal:8090/alerts
+              send_resolved: true
+  server:
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+  serverFiles:
+    alerting_rules.yml:
+      groups:
+        - name: vkr-demo
+          rules:
+            - alert: HighErrorRate
+              expr: |
+                (
+                  sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m]))
+                  /
+                  sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
+                ) > 0.05
+              for: 1m
+              labels:
+                severity: critical
+              annotations:
+                summary: "Доля ошибок {{ $labels.service_name }} выше 5%"
+                value: "{{ $value | humanizePercentage }}"
+            - alert: HighLatencyP95
+              expr: |
+                histogram_quantile(0.95,
+                  sum by (service_name, le) (rate(traces_span_metrics_duration_milliseconds_bucket{span_kind="SPAN_KIND_SERVER"}[2m]))
+                ) > 1500
+              for: 1m
+              labels:
+                severity: warning
+              annotations:
+                summary: "p95 задержки {{ $labels.service_name }} выше 1.5 с"
+                value: "{{ $value }} ms"
+            - alert: KafkaConsumerLag
+              # OTLP -> Prometheus: метрика с единицей «1» получает суффикс _ratio.
+              expr: max by (group) (kafka_consumer_group_lag_ratio) > 100
+              for: 1m
+              labels:
+                severity: warning
+              annotations:
+                summary: "Отставание группы {{ $labels.group }} в Kafka"
+                value: "{{ $value }}"
+            - alert: ContainerRestarts
+              expr: increase(k8s_container_restarts[5m]) > 0
+              labels:
+                severity: warning
+              annotations:
+                summary: "Перезапуск контейнера {{ $labels.k8s_container_name }}"
+  alertmanagerFiles: null

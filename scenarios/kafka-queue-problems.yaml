@@ -1,0 +1,16 @@
+id: kafka-queue-problems
+split: train   # перенесён из test 29.11 (решение 53): составная поломка, эталон спорен; ground_truth не меняли
+inject:
+  kind: flag
+  name: kafkaQueueProblems
+  value: "on"
+ground_truth:
+  service: kafka
+  cause_group: messaging
+  subtype: "Переполнение очереди orders и задержка на стороне потребителей (accounting, fraud-detection)"
+  reference_actions:
+    - "проверить отставание групп потребителей Kafka"
+    - "масштабировать потребителей / снять перегрузку продюсера checkout"
+expected_symptoms:
+  - "рост kafka_consumer_group_lag"
+  - "алерт KafkaConsumerLag"

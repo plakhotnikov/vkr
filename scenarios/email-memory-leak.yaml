@@ -1,0 +1,16 @@
+id: email-memory-leak
+split: test
+inject:
+  kind: flag
+  name: emailMemoryLeak
+  value: 1000x
+ground_truth:
+  service: email
+  cause_group: resource_exhaustion
+  subtype: "Утечка памяти в email, OOMKilled и перезапуски"
+  reference_actions:
+    - "проверить память и перезапуски пода email"
+    - "откатить изменение email / поднять лимит памяти как временную меру"
+expected_symptoms:
+  - "рост памяти email, событие OOMKilled / перезапуск контейнера"
+  - "алерт ContainerRestarts по email; ошибки checkout -> email"
