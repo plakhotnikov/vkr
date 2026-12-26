@@ -23,7 +23,7 @@ class OneShotLogicTest {
     }
 
     static CallGraph.RawEdge e(String c, String s, double req, double failed) {
-        return new CallGraph.RawEdge(c, s, "", req, failed);
+        return new CallGraph.RawEdge(c, s, "", req, failed, false);
     }
 
     /** Пример из 4.4: frontend → checkout → payment, ошибки у всех трёх; у payment вызываемые в порядке. */
@@ -68,6 +68,19 @@ class OneShotLogicTest {
                 Map.of("postgresql", "astronomy-db"), List.of("user"));
         assertThat(g.callees("product-catalog")).containsExactly("astronomy-db");
         assertThat(g.contains("user")).isFalse();
+    }
+
+    /** Граф из YAML: статистики нет, но ранжирование работает на тех же рёбрах. */
+    @Test
+    void declaredEdgesWorkWithoutStatistics() {
+        List<CallGraph.RawEdge> yaml = List.of(new CallGraph.RawEdge("frontend", "checkout", "", 0, 0, true),
+                new CallGraph.RawEdge("checkout", "payment", "", 0, 0, true));
+        CallGraph g = CallGraph.of(yaml, yaml, Map.of(), List.of());
+        var r = SuspectRanker.rank(Set.of("frontend"), List.of(sig("frontend", "log", 0.9, "e"), sig("checkout", "log", 1.0, "e"),
+                sig("payment", "log", 0.95, "e")), g, true, P);
+        assertThat(r.usedGraph()).isTrue();
+        assertThat(r.suspects().getFirst().service()).isEqualTo("payment");
+        assertThat(g.edges()).allMatch(CallGraph.EdgeStat::declared);
     }
 
     @Test

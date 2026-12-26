@@ -1,0 +1,17 @@
+id: cart-failure
+split: test
+inject:
+  kind: flag
+  name: cartFailure
+  value: "100%"
+ground_truth:
+  service: cart
+  cause_group: code_error
+  subtype: "EmptyCart идёт в неисправное хранилище корзины: все вызовы EmptyCart с ошибкой"
+  reference_actions:
+    - "проверить ошибки EmptyCart в логах и трассах cart"
+    - "проверить настройку хранилища корзины, откатить изменение cart"
+expected_symptoms:
+  - "ошибки EmptyCart у cart и на ребре checkout -> cart"
+  - "алерт HighErrorRate по cart"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

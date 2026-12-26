@@ -30,14 +30,17 @@ public final class RefChecker {
             String service = String.valueOf(h.get("service"));
             int exist = 0, onTopic = 0;
             Set<String> unknown = new TreeSet<>();
+            List<Map<String, Object>> items = new ArrayList<>();
             for (String r : refs) {
-                String text = callTexts.get(r);
+                String text = callTexts.get(normalize(r));
+                boolean topic = text != null && mentions(text, service);
+                items.add(Map.of("ref", r, "exists", text != null, "on_topic", topic));
                 if (text == null) {
                     unknown.add(r);
                     continue;
                 }
                 exist++;
-                if (mentions(text, service)) {
+                if (topic) {
                     onTopic++;
                 }
             }
@@ -46,10 +49,16 @@ public final class RefChecker {
             m.put("refs", refs.size());
             m.put("exist", exist);
             m.put("on_topic", onTopic);
-            m.put("unknown", unknown);
+            m.put("unknown", List.copyOf(unknown));
+            m.put("items", items); // по порядку: ссылки гипотезы, затем её рекомендаций
             marks.add(m);
         }
         return marks;
+    }
+
+    /** «[R1]» и «R1» — одна ссылка: в тексте запроса номера стоят в скобках. */
+    private static String normalize(String ref) {
+        return ref == null ? "" : ref.replaceAll("[\\[\\]\\s]", "");
     }
 
     /** Имя сервиса как отдельное слово: «cart» не совпадает с «valkey-cart». */

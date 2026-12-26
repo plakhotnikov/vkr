@@ -2,19 +2,22 @@
 # Тестирование по инциденту (спринт 3): карточка сценария → поломка → алерт → инцидент →
 # стратегии на одном окне W → сравнение с эталоном карточки → откат поломки.
 #
-#   stand/scenario.sh payment-failure-50                     # S1 S3 S4, по одному запуску
-#   STRATEGIES="S1 S3 S4 S5" REPEATS=3 stand/scenario.sh product-catalog-failure
+#   stand/scenario.sh payment-failure-50                     # S1–S6, по одному запуску
+#   STRATEGIES="S1 S4" REPEATS=3 SERIES=main stand/scenario.sh product-catalog-failure
+#   EXTRA=',"disabledSources":["logs"]' INCIDENT=inc-… …     # условия запуска: без логов
 #   INCIDENT=inc-… stand/scenario.sh payment-failure-50       # повторить стратегии на готовом инциденте
 #
-# Нужны: стенд и port-forward, платформа (platform/run.sh). Результаты — runs/scenarios/<id>-<время>/.
+# Нужны: стенд и port-forward, платформа (platform/run.sh). Запуски — в PostgreSQL
+# (GET /api/runs?series=…), ответы и журнал прогона — runs/scenarios/<id>-<время>/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export NO_PROXY='*' no_proxy='*'   # прокси хоста не должен перехватывать localhost
 
 ID=${1:?id сценария (файл scenarios/<id>.yaml)}
-STRATEGIES=${STRATEGIES:-"S1 S3 S4"}
+STRATEGIES=${STRATEGIES:-"S1 S2 S3 S4 S5 S6"}
+SERIES=${SERIES:-trial}
 REPEATS=${REPEATS:-1}
-ALERT_TIMEOUT=${ALERT_TIMEOUT:-480}    # сколько ждать алерт, с
+ALERT_TIMEOUT=${ALERT_TIMEOUT:-900}    # сколько ждать алерт, с
 QUIET_TIMEOUT=${QUIET_TIMEOUT:-900}    # сколько ждать тишины перед поломкой, с
 # Пауза после выключения прошлой поломки: окно W начинается за Δ_before (15 мин) до алерта —
 # без паузы в W попадает хвост предыдущего сценария (найдено 13.12, решение 66).
@@ -25,9 +28,6 @@ AM=${AM:-http://localhost:9093}
 EXTRA=${EXTRA:-}                       # доп. поля запроса, например ',"maxInputTokens":32000'
 
 CARD=$(curl -sf "$APP/api/scenarios/$ID") || { echo "нет карточки $ID или rca-app не запущен" >&2; exit 2; }
-NAME=$(jq -r .inject.name <<<"$CARD"); VALUE=$(jq -r .inject.value <<<"$CARD")
-RESTART=$(jq -r '.inject.restart // empty' <<<"$CARD")
-[ "$(jq -r .inject.kind <<<"$CARD")" = flag ] || { echo "пока поддержан только inject.kind=flag" >&2; exit 2; }
 OUT=runs/scenarios/$ID-$(date -u +%Y%m%dT%H%M%S); mkdir -p "$OUT"
 echo "$CARD" > "$OUT/card.json"
 log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$OUT/scenario.log"; }
@@ -47,11 +47,13 @@ if [ -z "$INC" ]; then
     [ $((t % 60)) -eq 0 ] && log "жду тишины: $A"
     sleep 15
   done
-  # 2. Поломка. Флаг выключаем при любом выходе.
+  # 2. Поломка. Выключаем при любом выходе.
   SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  trap 'stand/flag.sh "$NAME" off >/dev/null 2>&1 && date +%s > "$LAST_OFF" && log "флаг $NAME выключен"' EXIT
-  stand/flag.sh "$NAME" "$VALUE" $RESTART | tee "$OUT/inject.json"
-  log "поломка $NAME=$VALUE включена, жду алерт (до ${ALERT_TIMEOUT} с)"
+  revert() { stand/inject.sh "$OUT/card.json" off >> "$OUT/inject.log" 2>&1 && log "поломка $ID выключена" \
+    || log "ВНИМАНИЕ: поломку $ID выключить не удалось, см. $OUT/inject.log"; date +%s > "$LAST_OFF"; }
+  trap revert EXIT
+  stand/inject.sh "$OUT/card.json" on 2>&1 | tee -a "$OUT/inject.log"
+  log "поломка $ID включена, жду алерт (до ${ALERT_TIMEOUT} с)"
   # 3. Инцидент создаёт webhook Alertmanager → платформа (окна W и B фиксируются в момент приёма).
   for ((t = 0; t < ALERT_TIMEOUT; t += 10)); do
     INC=$(curl -s "$APP/api/incidents?since=$SINCE" | jq -r '.[0].id // empty')
@@ -67,8 +69,8 @@ echo "$INC" > "$OUT/incident.txt"
 printf "strategy\trep\ttop3\thit@1\thit@3\tcause@1\tin_tokens\tllm_req\tseconds\terror\n" | tee "$OUT/summary.tsv"
 for r in $(seq 1 "$REPEATS"); do
   for s in $STRATEGIES; do
-    curl -s -m 600 -X POST "$APP/api/investigations" -H 'Content-Type: application/json' \
-      -d "{\"incidentId\":\"$INC\",\"strategy\":\"$s\",\"scenario\":\"$ID\"$EXTRA}" > "$OUT/$s-$r.json"
+    curl -s -m 1200 -X POST "$APP/api/investigations" -H 'Content-Type: application/json' \
+      -d "{\"incidentId\":\"$INC\",\"strategy\":\"$s\",\"scenario\":\"$ID\",\"series\":\"$SERIES\"$EXTRA}" > "$OUT/$s-$r.json"
     jq -r --arg s "$s" --arg r "$r" '[$s, $r, ((.evaluation.answer_services // []) | join(",")),
       .evaluation.hit_at_1, .evaluation.hit_at_3, .evaluation.cause_at_1,
       .usage.input_tokens, .usage.llm_requests, .timing.total_seconds, (.error // "")] | @tsv' "$OUT/$s-$r.json" \

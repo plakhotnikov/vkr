@@ -18,8 +18,9 @@ import java.util.TreeSet;
  */
 public final class CallGraph {
 
-    /** Ребро с числом вызовов и ошибок за окна. */
-    public record EdgeStat(String client, String server, String type, double reqB, double failB, double reqW, double failW) {
+    /** Ребро с числом вызовов и ошибок за окна; declared — описано вручную, статистики нет. */
+    public record EdgeStat(String client, String server, String type, double reqB, double failB, double reqW, double failW,
+            boolean declared) {
 
         public double failRatioW() {
             return reqW > 0 ? failW / reqW : 0;
@@ -36,14 +37,15 @@ public final class CallGraph {
 
     public static final CallGraph EMPTY = new CallGraph();
 
-    /** Одно ребро из {@code service_graph}: client, server, type, requests, failed. */
-    public record RawEdge(String client, String server, String type, double requests, double failed) {
+    /** Одно ребро из {@code service_graph}: client, server, type, requests, failed; declared — описано вручную. */
+    public record RawEdge(String client, String server, String type, double requests, double failed, boolean declared) {
     }
 
     public static CallGraph of(List<RawEdge> baseline, List<RawEdge> window, Map<String, String> aliases, Collection<String> ignore) {
         CallGraph g = new CallGraph();
         Map<String, double[]> acc = new LinkedHashMap<>();
         Map<String, String> types = new HashMap<>();
+        Set<String> declared = new java.util.HashSet<>();
         for (int pass = 0; pass < 2; pass++) {
             for (RawEdge e : pass == 0 ? baseline : window) {
                 String c = aliases.getOrDefault(e.client(), e.client());
@@ -56,14 +58,17 @@ public final class CallGraph {
                 a[pass * 2] += e.requests();
                 a[pass * 2 + 1] += e.failed();
                 types.putIfAbsent(key, e.type());
+                if (e.declared()) {
+                    declared.add(key);
+                }
             }
         }
         acc.forEach((key, a) -> {
             String[] cs = key.split("\\|", 2);
-            if (a[0] + a[2] <= 0) {
+            if (a[0] + a[2] <= 0 && !declared.contains(key)) {
                 return;
             }
-            g.edges.put(key, new EdgeStat(cs[0], cs[1], types.get(key), a[0], a[1], a[2], a[3]));
+            g.edges.put(key, new EdgeStat(cs[0], cs[1], types.get(key), a[0], a[1], a[2], a[3], declared.contains(key)));
             g.out.computeIfAbsent(cs[0], k -> new TreeSet<>()).add(cs[1]);
             g.in.computeIfAbsent(cs[1], k -> new TreeSet<>()).add(cs[0]);
         });

@@ -31,6 +31,7 @@ import ru.vkr.rca.telemetry.provider.ClusterProvider;
 import ru.vkr.rca.telemetry.provider.LogsProvider;
 import ru.vkr.rca.telemetry.provider.MetricsProvider;
 import ru.vkr.rca.telemetry.provider.TracesProvider;
+import ru.vkr.rca.telemetry.tools.SourceGate;
 
 /**
  * Фильтрация: сырые данные за W и B → сигналы (docs/4.2, раздел 4). Одинакова для всех стратегий,
@@ -74,24 +75,42 @@ public class SignalExtractor {
 
     /** Окна фиксированы — результат кэшируется: повторы и шаги агента видят те же сигналы. */
     public Report extract(Instant wStart, Instant wEnd, Instant bStart) {
-        String key = wStart + "|" + wEnd + "|" + bStart;
+        return extract(wStart, wEnd, bStart, SourceGate.OPEN);
+    }
+
+    /** @param gate условие запуска: какие источники считать недоступными (п. 4.7) */
+    public Report extract(Instant wStart, Instant wEnd, Instant bStart, SourceGate gate) {
+        String key = wStart + "|" + wEnd + "|" + bStart + "|" + gate.key();
         Report cached = cache.get(key);
         if (cached != null) {
             return cached;
         }
-        Report r = compute(wStart, wEnd, bStart);
-        cache.put(key, r);
+        Report r = compute(wStart, wEnd, bStart, gate);
+        // Неполный результат настоящего отказа не кэшируем: источник может вернуться к следующему запуску.
+        if (r.sources().values().stream().allMatch(i -> Boolean.TRUE.equals(i.get("ok"))) || !gate.disabled().isEmpty()) {
+            cache.put(key, r);
+        }
         return r;
     }
 
-    private Report compute(Instant wStart, Instant wEnd, Instant bStart) {
+    private Report compute(Instant wStart, Instant wEnd, Instant bStart, SourceGate gate) {
         long t0 = System.nanoTime();
         Win w = new Win(wStart, wEnd, bStart, wStart);
         Map<String, Future<List<Signal>>> jobs = new LinkedHashMap<>();
-        jobs.put("metrics", pool.submit(() -> metricSignals(w)));
-        jobs.put("spans", pool.submit(() -> spanSignals(w)));
-        jobs.put("logs", pool.submit(() -> logSignals(w)));
-        jobs.put("k8s", pool.submit(() -> k8sSignals(w)));
+        jobs.put("metrics", pool.submit(() -> metricSignals(w, gate)));
+        jobs.put("spans", pool.submit(() -> {
+            gate.require(SourceGate.METRICS);
+            gate.require(SourceGate.TRACES);
+            return spanSignals(w);
+        }));
+        jobs.put("logs", pool.submit(() -> {
+            gate.require(SourceGate.LOGS);
+            return logSignals(w);
+        }));
+        jobs.put("k8s", pool.submit(() -> {
+            gate.require(SourceGate.K8S);
+            return k8sSignals(w);
+        }));
         List<Signal> all = new ArrayList<>();
         Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
         jobs.forEach((name, f) -> {
@@ -137,15 +156,24 @@ public class SignalExtractor {
 
     // ---------------------------------------------------------------- метрики
 
-    List<Signal> metricSignals(Win w) {
+    List<Signal> metricSignals(Win w, SourceGate gate) {
+        gate.require(SourceGate.METRICS);
         List<Signal> out = new ArrayList<>();
+        int asked = 0, failed = 0;
+        RuntimeException last = null;
         for (SignalProperties.MetricSpec spec : props.metrics()) {
             String q = kinds(spec.query());
+            if (gate.disabled().contains(SourceGate.TRACES) && SourceGate.spanDerived(q)) {
+                continue; // без трассировок метрик по спанам не существует
+            }
+            asked++;
             List<MetricSeries> series;
             try {
                 series = metrics.queryRange(q, w.baseStart(), w.end(), props.step().toSeconds() + "s");
             } catch (RuntimeException e) {
                 log.warn("metric {} failed: {}", spec.name(), e.getMessage());
+                failed++;
+                last = e;
                 continue;
             }
             Robust.Direction dir = Robust.Direction.of(spec.direction());
@@ -172,6 +200,10 @@ public class SignalExtractor {
                 d.put("onset", onset.toString());
                 out.add(new Signal(ref(svc), "metric", summary, round2(score), new Provenance("prometheus", q, svc), d));
             }
+        }
+        if (asked > 0 && failed == asked) {
+            // Не ответил ни один запрос — источник недоступен. Иначе отказ Prometheus выглядел бы как «сигналов нет».
+            throw last;
         }
         return out;
     }

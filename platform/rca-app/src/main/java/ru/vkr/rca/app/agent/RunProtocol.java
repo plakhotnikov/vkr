@@ -7,6 +7,7 @@ import java.util.Map;
 
 import ru.vkr.rca.app.config.RcaProperties;
 import ru.vkr.rca.app.incident.Incident;
+import ru.vkr.rca.app.run.RunConditions;
 
 /** Протокол запуска: снимок настроек, шаги с гипотезами, вызовы R1..Rn, расход, причина остановки. */
 public class RunProtocol {
@@ -16,6 +17,10 @@ public class RunProtocol {
     /** Сценарий (карточка) — если запуск идёт в рамках тестирования по инциденту. */
     public String scenario;
     public String strategy;
+    /** Метка серии экспериментов. */
+    public String series;
+    /** Условия запуска: недоступные источники, источник графа (п. 4.7). */
+    public RunConditions conditions = RunConditions.NONE;
     public String model;
     public String promptVersion;
     public RcaProperties.Limits limits;

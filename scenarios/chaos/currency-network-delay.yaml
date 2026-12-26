@@ -1,0 +1,13 @@
+# Все исходящие пакеты пода currency — с задержкой 2 с.
+# Объект — в namespace chaos-mesh: его события не попадают в телеметрию otel-demo (подсказка модели).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: {name: currency-network-delay, namespace: chaos-mesh}
+spec:
+  mode: all
+  selector:
+    namespaces: [otel-demo]
+    labelSelectors: {app.kubernetes.io/name: currency}
+  action: delay
+  direction: to
+  delay: {latency: 2s}

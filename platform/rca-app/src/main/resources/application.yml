@@ -6,6 +6,10 @@ spring:
     name: rca-app
   main:
     banner-mode: off
+  datasource:
+    url: ${VKR_DB_URL:jdbc:postgresql://localhost:5433/vkr}
+    username: ${VKR_DB_USER:vkr}
+    password: ${VKR_DB_PASSWORD:vkr}
   ai:
     mcp:
       client:
@@ -21,7 +25,6 @@ spring:
 
 vkr:
   rca:
-    runs-dir: ${VKR_RUNS_DIR:../runs}
     scenarios-dir: ${VKR_SCENARIOS_DIR:../scenarios}
     auto-investigate: ${VKR_AUTO_INVESTIGATE:false}
     auto-strategy: S4
@@ -58,3 +61,28 @@ vkr:
         postgresql: astronomy-db
         redis: valkey-cart
       ignore-services: [user, unknown, otelcol-contrib]
+    # S2 «в лоб»: сырые ряды и последние строки логов. Лимит — one-shot.max-input-tokens.
+    naive:
+      log-query: '{service_name=~".+"}'
+      log-lines: 1000
+      step: 60s
+      metrics-share: 0.5
+      metrics:
+        - name: error_ratio
+          query: >-
+            sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m]))
+            / sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
+        - name: latency_p95_ms
+          query: >-
+            histogram_quantile(0.95, sum by (service_name, le) (rate(traces_span_metrics_duration_milliseconds_bucket{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m])))
+        - name: request_rate
+          query: sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
+        - name: cpu_cores
+          query: sum by (container) (rate(container_cpu_usage_seconds_total{namespace="otel-demo", container!="", container!="POD"}[2m]))
+        - name: memory_mib
+          query: sum by (container) (container_memory_working_set_bytes{namespace="otel-demo", container!="", container!="POD"}) / 1048576
+    # S6: HolmesGPT как внешний агент.
+    holmes:
+      command: ${VKR_HOLMES_COMMAND:../stand/holmes/ask.sh}
+      max-steps: 10
+      timeout: 10m

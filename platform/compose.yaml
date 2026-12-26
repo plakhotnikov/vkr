@@ -1,0 +1,17 @@
+# База платформы (п. 6.2 задания). Запускает run.sh. Пароль — только для локального стенда.
+name: vkr
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: vkr
+      POSTGRES_USER: vkr
+      POSTGRES_PASSWORD: ${VKR_DB_PASSWORD:-vkr}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["db:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vkr -d vkr"]
+      interval: 2s
+      retries: 30
+volumes:
+  db:

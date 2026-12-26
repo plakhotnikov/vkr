@@ -1,0 +1,17 @@
+id: ad-failure
+split: test
+inject:
+  kind: flag
+  name: adFailure
+  value: "on"
+ground_truth:
+  service: ad
+  cause_group: code_error
+  subtype: "GetAds возвращает ошибку примерно на каждый десятый вызов"
+  reference_actions:
+    - "проверить ошибки GetAds в логах и трассах ad"
+    - "откатить изменение ad / выключить функцию"
+expected_symptoms:
+  - "ошибки GetAds у ad и на ребре frontend -> ad"
+  - "алерт HighErrorRate по ad"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

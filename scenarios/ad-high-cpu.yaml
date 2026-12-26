@@ -1,0 +1,17 @@
+id: ad-high-cpu
+split: train
+inject:
+  kind: flag
+  name: adHighCpu
+  value: "on"
+ground_truth:
+  service: ad
+  cause_group: resource_exhaustion
+  subtype: "Нагрузка на CPU внутри ad"
+  reference_actions:
+    - "проверить потребление CPU контейнером ad"
+    - "перезапустить или откатить ad, задать лимит CPU"
+expected_symptoms:
+  - "рост CPU контейнера ad"
+  - "алерт ContainerHighCpu по ad"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

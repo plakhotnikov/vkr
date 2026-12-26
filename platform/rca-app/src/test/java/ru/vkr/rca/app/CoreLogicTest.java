@@ -53,6 +53,15 @@ class CoreLogicTest {
         assertThat(marks.getFirst().get("unknown").toString()).isEqualTo("[R9]");
     }
 
+    /** Модель иногда пишет ссылку так, как видит её в тексте: «[R1]» (прогон kafka 26.12). */
+    @Test
+    void refsInBracketsAreTheSameRefs() {
+        Map<String, Object> answer = Map.of("hypotheses", List.of(
+                Map.of("service", "cart", "evidence", List.of("[R1]", " R1 ", "[R9]"))));
+        var marks = RefChecker.check(answer, Map.of("R1", "cart"));
+        assertThat(marks.getFirst()).containsEntry("refs", 3).containsEntry("exist", 2).containsEntry("on_topic", 2);
+    }
+
     @Test
     void stallNeedsSameTopAndNoNewEvidence() {
         List<Boolean> none = List.of(false, false, false);

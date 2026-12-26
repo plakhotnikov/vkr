@@ -33,6 +33,10 @@ vkr:
     alertmanager-url: http://localhost:9093
     kube-context: kind-vkr
     max-result-chars: 6000
+    # Граф сервисов: service_graph — из трасс (Collector), static — YAML ниже, none — без графа.
+    # Платформа может задать другой на один запуск (условие «topology»).
+    topology: ${VKR_TOPOLOGY:service_graph}
+    topology-file: ${VKR_TOPOLOGY_FILE:topology/otel-demo.yaml}
 
   # Фильтрация (docs/4.2 раздел 4): сырые данные за W и B → сигналы. Значения — стартовые,
   # подбираются на тренировочных сценариях (docs/4.8 раздел 4) и замораживаются на серию.

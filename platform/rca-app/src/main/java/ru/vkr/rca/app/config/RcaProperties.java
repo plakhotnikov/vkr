@@ -7,14 +7,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * Настройки приложения.
  *
- * @param runsDir куда писать инциденты и протоколы запусков
  * @param autoInvestigate запускать расследование сразу по webhook
  * @param before Δ_before — сколько захватить до начала инцидента
  * @param base Δ_base — длина базового окна B
  */
 @ConfigurationProperties("vkr.rca")
-public record RcaProperties(String runsDir, String scenariosDir, boolean autoInvestigate, String autoStrategy, Duration before,
-        Duration base, Llm llm, Limits limits, OneShot oneShot) {
+public record RcaProperties(String scenariosDir, boolean autoInvestigate, String autoStrategy, Duration before,
+        Duration base, Llm llm, Limits limits, OneShot oneShot, Naive naive, Holmes holmes) {
 
     /**
      * OpenAI-совместимый API: OpenAI напрямую или общий LLM-прокси (LiteLLM), решение 20.
@@ -40,5 +39,23 @@ public record RcaProperties(String runsDir, String scenariosDir, boolean autoInv
     public record OneShot(int dDown, int dUp, double gamma, double delta, int topK, double noGraphThreshold, double k8sStrong,
             long maxInputTokens, int maxOutputTokens, java.util.Map<String, String> aliases, java.util.List<String> ignoreServices,
             int edgeLimit) {
+    }
+
+    /**
+     * S2 «в лоб»: какие сырые данные кладём в запрос.
+     *
+     * @param logQuery LogQL без отбора по уровню
+     * @param logLines сколько последних строк взять (в запрос войдёт, сколько влезет)
+     * @param metricsShare наибольшая доля лимита под метрики, остальное — логи
+     */
+    public record Naive(String logQuery, int logLines, String step, double metricsShare, java.util.List<RawMetric> metrics) {
+    }
+
+    /** @param query PromQL с одной меткой — именем сервиса */
+    public record RawMetric(String name, String query) {
+    }
+
+    /** S6: @param command запуск HolmesGPT (stand/holmes/ask.sh) */
+    public record Holmes(String command, int maxSteps, Duration timeout) {
     }
 }

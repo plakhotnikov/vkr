@@ -1,0 +1,18 @@
+# По документации демо поломка в checkout (неверный адрес), а не в payment.
+id: payment-unreachable
+split: test
+inject:
+  kind: flag
+  name: paymentUnreachable
+  value: "on"
+ground_truth:
+  service: checkout
+  cause_group: bad_deploy_or_config
+  subtype: "checkout обращается к payment по неверному адресу; сам payment исправен"
+  reference_actions:
+    - "проверить адрес payment в конфигурации checkout"
+    - "вернуть верный адрес / откатить checkout"
+expected_symptoms:
+  - "ошибки checkout на оплате, у payment пропали запросы"
+  - "алерт HighErrorRate по checkout"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

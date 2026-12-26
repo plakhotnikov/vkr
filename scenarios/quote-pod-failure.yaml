@@ -1,0 +1,16 @@
+id: quote-pod-failure
+split: test
+inject:
+  kind: chaos-mesh
+  name: quote-pod-failure   # scenarios/chaos/quote-pod-failure.yaml
+ground_truth:
+  service: quote
+  cause_group: dependency_failure
+  subtype: "Под quote не работает: shipping не может посчитать доставку"
+  reference_actions:
+    - "проверить состояние и события пода quote"
+    - "пересоздать под quote"
+expected_symptoms:
+  - "ошибки shipping на вызове quote, за ним checkout; запросов к quote нет"
+  - "алерт HighErrorRate по shipping и/или checkout"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import ru.vkr.rca.app.agent.RunProtocol;
+
 /**
  * Автоматическая часть оценки запуска по карточке (docs/4.8, раздел 2): попал ли эталонный виновник
  * в топ-1 / топ-3 (AC@1, AC@3), совпала ли группа причины у первой гипотезы. Рекомендации и
@@ -16,6 +18,22 @@ import java.util.Map;
 public final class Evaluator {
 
     private Evaluator() {
+    }
+
+    /** Оценка запуска; для S5 — ещё и кривая по шагам: попадание гипотез H_k после шага k (docs/4.8, раздел 7). */
+    public static Map<String, Object> evaluate(Map<String, Object> card, RunProtocol p) {
+        Map<String, Object> out = evaluate(card, p.answer);
+        List<Map<String, Object>> curve = new ArrayList<>();
+        for (Map<String, Object> step : p.steps) {
+            if (step.get("hypotheses") instanceof List<?> h && !h.isEmpty()) {
+                Map<String, Object> e = evaluate(card, Map.of("hypotheses", h));
+                curve.add(Map.of("step", step.get("step"), "hit_at_1", e.get("hit_at_1"), "hit_at_3", e.get("hit_at_3")));
+            }
+        }
+        if (!curve.isEmpty()) {
+            out.put("by_step", curve);
+        }
+        return out;
     }
 
     @SuppressWarnings("unchecked")

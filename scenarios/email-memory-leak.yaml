@@ -14,3 +14,4 @@ ground_truth:
 expected_symptoms:
   - "рост памяти email, событие OOMKilled / перезапуск контейнера"
   - "алерт ContainerRestarts по email; ошибки checkout -> email"
+expected_rules: hit    # по прогонам спринта 3 (13.12)

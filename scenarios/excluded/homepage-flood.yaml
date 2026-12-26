@@ -1,0 +1,18 @@
+# Источник — внешний трафик; его в демо создаёт load-generator, перегружен frontend.
+id: homepage-flood
+split: test
+inject:
+  kind: flag
+  name: loadGeneratorFloodHomepage
+  value: "on"
+ground_truth:
+  services: [frontend, load-generator]
+  cause_group: traffic_overload
+  subtype: "Всплеск запросов к главной странице: перегрузка frontend"
+  reference_actions:
+    - "проверить число запросов по маршрутам и источник"
+    - "ограничить частоту запросов, добавить реплики frontend"
+expected_symptoms:
+  - "рост числа запросов, CPU и задержки frontend"
+  - "алерт HighLatencyP95 или ContainerHighCpu по frontend"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

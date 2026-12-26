@@ -1,6 +1,5 @@
 package ru.vkr.rca.app.mcp;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,6 +8,9 @@ import java.util.Map;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.springframework.stereotype.Component;
+
+import ru.vkr.rca.app.incident.Incident;
+import ru.vkr.rca.app.run.RunConditions;
 
 /**
  * MCP-клиент к серверу телеметрии. Окно W передаётся в {@code _meta} каждого вызова:
@@ -49,17 +51,32 @@ public class TelemetryMcp {
     public record Result(String text, boolean error) {
     }
 
-    public Result call(String name, Map<String, Object> args, Instant windowStart, Instant windowEnd) {
-        return call(name, args, Map.of(META_WINDOW_START, windowStart.toString(), META_WINDOW_END, windowEnd.toString()));
+    /** Вызов без инцидента (служебный): окна нет. */
+    public Result call(String name, Map<String, Object> args) {
+        return call(name, args, Map.of());
+    }
+
+    /** Вызов от имени модели: результат обрезается, окна и условия запуска — в {@code _meta}. */
+    public Result call(String name, Map<String, Object> args, Incident inc, RunConditions conditions) {
+        return call(name, args, meta(inc, conditions));
+    }
+
+    private static Map<String, Object> meta(Incident inc, RunConditions conditions) {
+        Map<String, Object> m = new LinkedHashMap<>(conditions.meta());
+        m.put(META_WINDOW_START, inc.window().start().toString());
+        m.put(META_WINDOW_END, inc.window().end().toString());
+        m.put(META_BASELINE_START, inc.baseline().start().toString());
+        return m;
     }
 
     /**
      * Вызов от самой платформы (сбор данных однократных стратегий): окна W и B в {@code _meta},
      * результат без обрезки ({@code vkr/raw}). Модель такой вызов сделать не может — _meta задаёт платформа.
      */
-    public Result callRaw(String name, Map<String, Object> args, Instant windowStart, Instant windowEnd, Instant baselineStart) {
-        return call(name, args, Map.of(META_WINDOW_START, windowStart.toString(), META_WINDOW_END, windowEnd.toString(),
-                META_BASELINE_START, baselineStart.toString(), META_RAW, "true"));
+    public Result callRaw(String name, Map<String, Object> args, Incident inc, RunConditions conditions) {
+        Map<String, Object> m = meta(inc, conditions);
+        m.put(META_RAW, "true");
+        return call(name, args, m);
     }
 
     private Result call(String name, Map<String, Object> args, Map<String, Object> meta) {

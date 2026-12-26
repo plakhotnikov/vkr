@@ -1,0 +1,16 @@
+id: db-network-partition
+split: test
+inject:
+  kind: chaos-mesh
+  name: db-network-partition   # scenarios/chaos/db-network-partition.yaml
+ground_truth:
+  service: astronomy-db
+  cause_group: dependency_failure
+  subtype: "PostgreSQL astronomy-db недоступен по сети: каталог ждёт базу"
+  reference_actions:
+    - "проверить доступность astronomy-db из product-catalog"
+    - "проверить сеть узла / сетевые политики, пересоздать под astronomy-db"
+expected_symptoms:
+  - "ошибки и таймауты product-catalog, frontend, recommendation, checkout; своей телеметрии у базы нет"
+  - "алерт HighErrorRate или HighLatencyP95 по product-catalog и/или frontend"
+expected_rules: miss   # ожидание до прогона: справится ли S1 (только правила)

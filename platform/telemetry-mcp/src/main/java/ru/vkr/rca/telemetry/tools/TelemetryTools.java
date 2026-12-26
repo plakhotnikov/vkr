@@ -24,7 +24,7 @@ import ru.vkr.rca.telemetry.provider.AlertmanagerProvider;
 import ru.vkr.rca.telemetry.provider.ClusterProvider;
 import ru.vkr.rca.telemetry.provider.LogsProvider;
 import ru.vkr.rca.telemetry.provider.MetricsProvider;
-import ru.vkr.rca.telemetry.provider.TopologyProvider;
+import ru.vkr.rca.telemetry.provider.Topologies;
 import ru.vkr.rca.telemetry.provider.TracesProvider;
 import ru.vkr.rca.telemetry.signals.Signal;
 import ru.vkr.rca.telemetry.signals.SignalExtractor;
@@ -42,6 +42,9 @@ public class TelemetryTools {
     public static final String META_BASELINE_START = "vkr/baselineStart";
     /** Вызов от платформы, не от модели: результат не обрезается (модель _meta не задаёт). */
     public static final String META_RAW = "vkr/raw";
+    /** Условия запуска: недоступные источники через запятую ({@link SourceGate}) и источник графа. */
+    public static final String META_DISABLED = "vkr/disabledSources";
+    public static final String META_TOPOLOGY = "vkr/topology";
     private static final Duration DEFAULT_SPAN = Duration.ofMinutes(30);
     private static final DateTimeFormatter HMS = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter HMS_MS = DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
@@ -50,13 +53,13 @@ public class TelemetryTools {
     private final LogsProvider logs;
     private final TracesProvider traces;
     private final ClusterProvider cluster;
-    private final TopologyProvider topology;
+    private final Topologies topology;
     private final AlertmanagerProvider alerts;
     private final ResultClipper clipper;
     private final SignalExtractor signals;
 
     public TelemetryTools(MetricsProvider metrics, LogsProvider logs, TracesProvider traces, ClusterProvider cluster,
-            TopologyProvider topology, AlertmanagerProvider alerts, ResultClipper clipper, SignalExtractor signals) {
+            Topologies topology, AlertmanagerProvider alerts, ResultClipper clipper, SignalExtractor signals) {
         this.signals = signals;
         this.metrics = metrics;
         this.logs = logs;
@@ -70,6 +73,20 @@ public class TelemetryTools {
     private static String meta(McpMeta meta, String key) {
         Object v = meta == null ? null : meta.get(key);
         return v == null ? null : v.toString();
+    }
+
+    private static SourceGate gate(McpMeta meta) {
+        return SourceGate.of(meta(meta, META_DISABLED));
+    }
+
+    /** Рёбра графа с учётом условий запуска: граф из трасс требует Prometheus и трассировок. */
+    private List<Edge> graph(McpMeta meta, Instant start, Instant end) {
+        String name = topology.nameOr(meta(meta, META_TOPOLOGY));
+        if ("service_graph".equals(name)) {
+            gate(meta).require(SourceGate.METRICS);
+            gate(meta).require(SourceGate.TRACES);
+        }
+        return topology.edges(name, start, end);
     }
 
     private static TimeRange range(String start, String end, McpMeta meta) {
@@ -117,6 +134,7 @@ public class TelemetryTools {
             McpMeta meta) {
         TimeRange r = range(start, end, meta);
         return run(() -> {
+            gate(meta).requireForPromql(promql);
             List<Map<String, Object>> series = new ArrayList<>();
             for (MetricSeries s : metrics.queryRange(promql, r.start(), r.end(), step)) {
                 List<List<Object>> pts = new ArrayList<>();
@@ -126,7 +144,7 @@ public class TelemetryTools {
                 series.add(Map.of("labels", s.labels(), "points", pts));
             }
             return Map.of("query", promql, "start", r.start().toString(), "end", r.end().toString(), "series", series);
-        });
+        }, meta);
     }
 
     @McpTool(name = "query_logs", description = """
@@ -145,11 +163,13 @@ public class TelemetryTools {
             McpMeta meta) {
         TimeRange r = range(start, end, meta);
         String q = logql.strip();
+        int max = "true".equals(meta(meta, META_RAW)) ? 2000 : 200;
         return run(() -> {
+            gate(meta).require(SourceGate.LOGS);
             if (q.matches("^(sum|count|rate|topk|bottomk|avg|max|min|bytes|quantile)\\b.*")) {
                 return Map.of("query", q, "at", r.end().toString(), "result", logs.metric(q, r.end()));
             }
-            int n = Math.min(limit == null ? 50 : limit, 200);
+            int n = Math.min(limit == null ? 50 : limit, max);
             List<Map<String, Object>> lines = new ArrayList<>();
             for (LogRecord l : logs.query(q, r.start(), r.end(), n)) {
                 Map<String, Object> m = new LinkedHashMap<>();
@@ -163,7 +183,7 @@ public class TelemetryTools {
                 lines.add(m);
             }
             return Map.of("query", q, "start", r.start().toString(), "end", r.end().toString(), "lines", lines);
-        });
+        }, meta);
     }
 
     @McpTool(name = "query_traces", description = """
@@ -177,14 +197,17 @@ public class TelemetryTools {
             @McpToolParam(required = false, description = "Max traces, default 10, max 30") Integer limit,
             McpMeta meta) {
         TimeRange r = range(start, end, meta);
-        return run(() -> Map.of("query", traceql,
-                "traces", traces.search(traceql, r.start(), r.end(), Math.min(limit == null ? 10 : limit, 30))));
+        return run(() -> {
+            gate(meta).require(SourceGate.TRACES);
+            return Map.of("query", traceql, "traces", traces.search(traceql, r.start(), r.end(), Math.min(limit == null ? 10 : limit, 30)));
+        });
     }
 
     @McpTool(name = "get_trace", description = "Return all spans of one trace (service, operation, duration, status, key attributes) in time order.",
             annotations = @McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-    public String getTrace(@McpToolParam(description = "Trace id (hex)") String traceId) {
+    public String getTrace(@McpToolParam(description = "Trace id (hex)") String traceId, McpMeta meta) {
         return run(() -> {
+            gate(meta).require(SourceGate.TRACES);
             List<Map<String, Object>> spans = new ArrayList<>();
             for (SpanRecord s : traces.trace(traceId)) {
                 Map<String, Object> m = new LinkedHashMap<>();
@@ -214,7 +237,12 @@ public class TelemetryTools {
             @McpToolParam(required = false, description = "End for events (see query_metrics)") String end,
             McpMeta meta) {
         TimeRange r = range(start, end, meta);
-        return run(() -> switch (kind) {
+        return run(() -> k8s(kind, r, gate(meta)));
+    }
+
+    private Object k8s(String kind, TimeRange r, SourceGate gate) {
+        gate.require(SourceGate.K8S);
+        return switch (kind) {
             case "services" -> cluster.services();
             case "pods" -> cluster.pods();
             case "events" -> cluster.events(r.start(), r.end()).stream().map(e -> {
@@ -228,12 +256,12 @@ public class TelemetryTools {
                 return m;
             }).toList();
             default -> throw new IllegalArgumentException("kind must be services, pods or events");
-        });
+        };
     }
 
     @McpTool(name = "service_graph", description = """
             Return the observed call graph: edges client -> server with request and failed counts for the
-            time range, built from traces by the OpenTelemetry Collector service_graph connector.""",
+            time range (from traces) or declared edges without statistics (from a hand-written file).""",
             annotations = @McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
     public String serviceGraph(
             @McpToolParam(required = false, description = "Start (see query_metrics)") String start,
@@ -241,7 +269,7 @@ public class TelemetryTools {
             McpMeta meta) {
         TimeRange r = range(start, end, meta);
         return run(() -> Map.of("start", r.start().toString(), "end", r.end().toString(),
-                "edges", topology.edges(r.start(), r.end()).stream().map(TelemetryTools::edge).toList()), meta);
+                "edges", graph(meta, r.start(), r.end()).stream().map(TelemetryTools::edge).toList()), meta);
     }
 
     @McpTool(name = "get_neighbors", description = """
@@ -251,8 +279,8 @@ public class TelemetryTools {
     public String getNeighbors(@McpToolParam(description = "Service name") String service, McpMeta meta) {
         TimeRange w = range(null, null, meta);
         return run(() -> Map.of(
-                "window", neighbors(service, w.start(), w.end()),
-                "baseline", neighbors(service, w.start().minus(Duration.ofHours(1)), w.start())));
+                "window", neighbors(meta, service, w.start(), w.end()),
+                "baseline", neighbors(meta, service, w.start().minus(Duration.ofHours(1)), w.start())));
     }
 
     @McpTool(name = "get_signals", description = """
@@ -270,7 +298,7 @@ public class TelemetryTools {
         Instant baseStart = bs == null ? w.start().minus(Duration.ofHours(1)) : Instant.parse(bs);
         boolean raw = "true".equals(meta(meta, META_RAW));
         return run(() -> {
-            SignalExtractor.Report r = signals.extract(w.start(), w.end(), baseStart);
+            SignalExtractor.Report r = signals.extract(w.start(), w.end(), baseStart, gate(meta));
             double min = minScore == null ? (raw ? 0 : 0.3) : minScore;
             int n = limit == null ? (raw ? Integer.MAX_VALUE : 30) : limit;
             List<Map<String, Object>> list = r.signals().stream()
@@ -310,16 +338,16 @@ public class TelemetryTools {
         return run(alerts::active);
     }
 
-    private Map<String, Object> neighbors(String service, Instant start, Instant end) {
-        List<Edge> edges = topology.edges(start, end);
+    private Map<String, Object> neighbors(McpMeta meta, String service, Instant start, Instant end) {
+        List<Edge> edges = graph(meta, start, end);
         return Map.of(
                 "upstream", edges.stream().filter(e -> e.server().equals(service)).map(TelemetryTools::edge).toList(),
                 "downstream", edges.stream().filter(e -> e.client().equals(service)).map(TelemetryTools::edge).toList());
     }
 
     private static Map<String, Object> edge(Edge e) {
-        return Map.of("client", e.client(), "server", e.server(),
-                "type", e.connectionType().isEmpty() ? "sync" : e.connectionType(),
-                "requests", e.requests(), "failed", e.failed());
+        String type = e.connectionType().isEmpty() ? "sync" : e.connectionType();
+        return e.declared() ? Map.of("client", e.client(), "server", e.server(), "type", type, "declared", true)
+                : Map.of("client", e.client(), "server", e.server(), "type", type, "requests", e.requests(), "failed", e.failed());
     }
 }

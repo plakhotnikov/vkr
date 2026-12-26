@@ -1,0 +1,16 @@
+id: currency-network-delay
+split: train
+inject:
+  kind: chaos-mesh
+  name: currency-network-delay   # scenarios/chaos/currency-network-delay.yaml
+ground_truth:
+  service: currency
+  cause_group: latency
+  subtype: "Сетевая задержка 2 с у пода currency: сам сервис отвечает быстро, ждут вызывающие"
+  reference_actions:
+    - "сравнить задержку вызова currency у checkout/frontend с его собственной"
+    - "проверить сеть пода/узла currency, пересоздать под"
+expected_symptoms:
+  - "рост p95 checkout и frontend; серверные спаны currency в норме"
+  - "алерт HighLatencyP95 по checkout и/или frontend"
+expected_rules: miss   # ожидание до прогона: справится ли S1 (только правила)

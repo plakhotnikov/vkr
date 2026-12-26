@@ -1,0 +1,17 @@
+id: currency-scaled-to-zero
+split: test
+inject:
+  kind: kubectl
+  apply: "scale deploy/currency --replicas=0"
+  revert: "scale deploy/currency --replicas=1"
+ground_truth:
+  service: currency
+  cause_group: bad_deploy_or_config
+  subtype: "Деплой currency уменьшен до 0 реплик"
+  reference_actions:
+    - "проверить число реплик currency и события деплоя"
+    - "вернуть реплики currency"
+expected_symptoms:
+  - "ошибки checkout и frontend на вызове currency; под currency удалён"
+  - "алерт HighErrorRate по checkout и/или frontend"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

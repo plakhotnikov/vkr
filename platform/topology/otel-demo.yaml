@@ -1,0 +1,18 @@
+# Граф сервисов OpenTelemetry Demo, описанный вручную (провайдер static, docs/4.2 раздел 3).
+# Нужен, когда трассировок нет. Направление — «кто от кого зависит»: client: [server, …].
+# Источник — архитектура демо и адреса зависимостей в переменных окружения сервисов.
+edges:
+  load-generator: [frontend-proxy]
+  frontend-proxy: [frontend, image-provider]
+  frontend: [ad, cart, checkout, currency, product-catalog, recommendation, shipping]
+  recommendation: [product-catalog]
+  checkout: [cart, currency, email, payment, product-catalog, shipping]
+  shipping: [quote]
+  cart: [valkey-cart]
+  product-catalog: [astronomy-db]
+  accounting: [astronomy-db]
+# Очередь: и отправитель, и получатели зависят от Kafka. В графе из трасс этой вершины нет (решение 46).
+async:
+  checkout: [kafka]
+  accounting: [kafka]
+  fraud-detection: [kafka]

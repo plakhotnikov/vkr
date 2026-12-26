@@ -1,0 +1,16 @@
+id: valkey-network-partition
+split: test
+inject:
+  kind: chaos-mesh
+  name: valkey-network-partition   # scenarios/chaos/valkey-network-partition.yaml
+ground_truth:
+  service: valkey-cart
+  cause_group: dependency_failure
+  subtype: "valkey-cart недоступен по сети: корзина ждёт хранилище"
+  reference_actions:
+    - "проверить доступность valkey-cart из cart"
+    - "проверить сетевые политики / сеть узла, пересоздать под valkey-cart"
+expected_symptoms:
+  - "ошибки и таймауты cart, frontend, checkout; своей телеметрии у valkey-cart нет"
+  - "алерт HighErrorRate или HighLatencyP95 по cart"
+expected_rules: miss   # ожидание до прогона: справится ли S1 (только правила)
