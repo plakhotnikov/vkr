@@ -21,10 +21,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 import ru.vkr.rca.app.agent.ProtocolStore;
 import ru.vkr.rca.app.agent.RunProtocol;
-import ru.vkr.rca.app.agent.StepwiseInvestigator;
 import ru.vkr.rca.app.config.RcaProperties;
 import ru.vkr.rca.app.incident.Alert;
 import ru.vkr.rca.app.incident.Incident;
+import ru.vkr.rca.app.run.Investigations;
 
 /**
  * Приёмник webhook Alertmanager: группа алертов → инцидент (решение 7). Окна W и B фиксируются
@@ -38,21 +38,22 @@ public class AlertWebhookController {
     private static final DateTimeFormatter ID_TS = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").withZone(ZoneOffset.UTC);
 
     private final ProtocolStore store;
-    private final StepwiseInvestigator investigator;
+    private final Investigations investigations;
     private final RcaProperties props;
     private final Map<String, String> openGroups = new ConcurrentHashMap<>();
     private final ExecutorService runs = Executors.newVirtualThreadPerTaskExecutor();
     private final JsonMapper json = JsonMapper.builder().build();
 
-    public AlertWebhookController(ProtocolStore store, StepwiseInvestigator investigator, RcaProperties props) {
+    public AlertWebhookController(ProtocolStore store, Investigations investigations, RcaProperties props) {
         this.store = store;
-        this.investigator = investigator;
+        this.investigations = investigations;
         this.props = props;
     }
 
     @GetMapping("/healthz")
     public Map<String, Object> health() {
-        return Map.of("ok", true, "open_incidents", openGroups.size(), "auto_investigate", props.autoInvestigate());
+        return Map.of("ok", true, "open_incidents", openGroups.size(), "auto_investigate", props.autoInvestigate(),
+                "auto_strategy", props.autoStrategy());
     }
 
     @SuppressWarnings("unchecked")
@@ -80,7 +81,7 @@ public class AlertWebhookController {
         log.info("incident {}: {}", id, firing.stream().map(a -> a.name() + ":" + a.labels().getOrDefault("service_name", "")).toList());
         if (props.autoInvestigate()) {
             runs.submit(() -> {
-                RunProtocol p = investigator.run(incident);
+                RunProtocol p = investigations.run(incident, props.autoStrategy(), null, null, null);
                 log.info("incident {} run {}: stop={} usage={} error={}", id, p.runId, p.stopReason, p.usage, p.error);
             });
         }

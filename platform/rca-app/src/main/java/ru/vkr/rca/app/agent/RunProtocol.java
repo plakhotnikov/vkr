@@ -13,6 +13,8 @@ public class RunProtocol {
 
     public String runId;
     public Incident incident;
+    /** Сценарий (карточка) — если запуск идёт в рамках тестирования по инциденту. */
+    public String scenario;
     public String strategy;
     public String model;
     public String promptVersion;
@@ -25,22 +27,26 @@ public class RunProtocol {
     public Map<String, Double> timing = new LinkedHashMap<>(Map.of(
             "llm_seconds", 0.0, "tools_seconds", 0.0, "total_seconds", 0.0));
     public String stopReason;
+    /** Однократные стратегии: подозреваемые, упаковка, обязательная часть, запрос целиком. */
+    public Map<String, Object> context;
     public Map<String, Object> answer;
     public List<Map<String, Object>> refCheck;
+    /** Сравнение с эталоном карточки: AC@1, AC@3, группа причины (docs/4.8, раздел 2). */
+    public Map<String, Object> evaluation;
     public String error;
 
-    void addUsage(long in, long cached, long out) {
+    public void addUsage(long in, long cached, long out) {
         usage.merge("input_tokens", in, (a, b) -> a.longValue() + b.longValue());
         usage.merge("cached_input_tokens", cached, (a, b) -> a.longValue() + b.longValue());
         usage.merge("output_tokens", out, (a, b) -> a.longValue() + b.longValue());
         usage.merge("llm_requests", 1, (a, b) -> a.intValue() + b.intValue());
     }
 
-    void addTime(String key, double seconds) {
+    public void addTime(String key, double seconds) {
         timing.merge(key, seconds, (a, b) -> Math.round((a + b) * 100) / 100.0);
     }
 
-    long inputTokens() {
+    public long inputTokens() {
         return usage.get("input_tokens").longValue();
     }
 }

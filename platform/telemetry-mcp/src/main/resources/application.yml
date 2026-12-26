@@ -33,3 +33,97 @@ vkr:
     alertmanager-url: http://localhost:9093
     kube-context: kind-vkr
     max-result-chars: 6000
+
+  # Фильтрация (docs/4.2 раздел 4): сырые данные за W и B → сигналы. Значения — стартовые,
+  # подбираются на тренировочных сценариях (docs/4.8 раздел 4) и замораживаются на серию.
+  signals:
+    theta: 3.0              # θ: |z| = θ → балл 0.5, 2θ → 1
+    k: 3.0                  # рост в 2^k = 8 раз → балл 1 (логи, задержка спанов)
+    step: 30s
+    # Окно rate(): span metrics приходят из Collector раз в минуту, rate(...[1m]) пуст (решение 61).
+    rate-window: 2m
+    min-pts: 3              # «хвост» окна W — не короче 3 точек (90 с), решение 59
+    min-score: 0.15
+    # detected_level в Loki 3 — структурные метаданные, не метка потока: фильтр после «|».
+    log-selector: '{service_name=~".+"} | detected_level=~"(?i)(warn|warning|error|fatal|critical)"'
+    log-sample-limit: 1000
+    log-chunk: 5m
+    log-min-count: 2
+    drain-similarity: 0.5
+    span-kinds: SPAN_KIND_SERVER|SPAN_KIND_CONSUMER
+    span-min-calls: 5
+    latency-smoothing-ms: 20  # (p95_W + 20) / (p95_B + 20): миллисекундные операции не дают «роста в 10 раз»
+    trace-examples: 8
+    # Набор метрик: RED + ресурсы (решение 9). Одинаков для всех стратегий серии.
+    metrics:
+      - name: request_rate
+        unit: req/s
+        service-label: service_name
+        direction: both
+        rel-floor: 0.25
+        abs-floor: 0.05
+        query: sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"$kinds"}[$rate]))
+      - name: error_ratio
+        unit: ratio
+        service-label: service_name
+        direction: up
+        rel-floor: 0.25
+        abs-floor: 0.01
+        # Пока ошибок нет, ряда ошибок нет вовсе: «or … * 0» даёт явный 0, иначе норма B пуста.
+        query: >-
+          (sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"$kinds", status_code="STATUS_CODE_ERROR"}[$rate]))
+          or sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"$kinds"}[$rate])) * 0)
+          / sum by (service_name) (rate(traces_span_metrics_calls_total{span_kind=~"$kinds"}[$rate]))
+      - name: latency_p95
+        unit: ms
+        service-label: service_name
+        direction: up
+        rel-floor: 0.15
+        abs-floor: 2
+        query: >-
+          histogram_quantile(0.95, sum by (service_name, le)
+          (rate(traces_span_metrics_duration_milliseconds_bucket{span_kind=~"$kinds"}[$rate])))
+      - name: cpu
+        unit: cores
+        service-label: container
+        direction: up
+        rel-floor: 0.2
+        abs-floor: 0.005
+        query: sum by (container) (rate(container_cpu_usage_seconds_total{namespace="otel-demo", container!="", container!="POD"}[$rate]))
+      - name: memory_working_set
+        unit: bytes
+        service-label: container
+        direction: up
+        rel-floor: 0.1
+        abs-floor: 4194304
+        query: sum by (container) (container_memory_working_set_bytes{namespace="otel-demo", container!="", container!="POD"})
+      - name: kafka_consumer_lag
+        unit: messages
+        service-label: group
+        direction: up
+        rel-floor: 0.5
+        abs-floor: 5
+        query: max by (group) (kafka_consumer_group_lag_ratio)
+    # Балл события K8s по причине (решение 42), прочие — k8s-default-weight.
+    k8s-weights:
+      OOMKilled: 1.0
+      OOMKilling: 1.0
+      BackOff: 1.0
+      CrashLoopBackOff: 1.0
+      Evicted: 1.0
+      Error: 0.8
+      ScalingReplicaSet: 0.8
+      Unhealthy: 0.6
+      FailedScheduling: 0.6
+      Killing: 0.5
+      # Рутина любого (пере)запуска пода — ниже min-score, сигналом не становится.
+      Scheduled: 0.1
+      Pulling: 0.1
+      Pulled: 0.1
+      Created: 0.1
+      Started: 0.1
+      SandboxChanged: 0.1
+      SuccessfulCreate: 0.1
+    k8s-default-weight: 0.3
+    # Служебные вершины и источники фона: не бывают виновниками (решение 47).
+    ignore-services: [otelcol-contrib, user, unknown, POD]

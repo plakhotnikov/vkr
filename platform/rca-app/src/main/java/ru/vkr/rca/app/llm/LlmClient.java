@@ -59,6 +59,22 @@ public class LlmClient {
      */
     public Reply chat(List<Map<String, Object>> messages, List<Map<String, Object>> tools, String toolChoice, int maxOutputTokens,
             String runTag) {
+        return chat(messages, tools, toolChoice, null, maxOutputTokens, runTag);
+    }
+
+    /**
+     * Ответ строго по JSON-схеме (structured output, {@code response_format: json_schema}) — для
+     * однократных стратегий: инструментов нет, ответ — сам JSON (docs/4.4, раздел 3).
+     */
+    public Reply structured(List<Map<String, Object>> messages, String schemaName, Map<String, Object> schema, int maxOutputTokens,
+            String runTag) {
+        Map<String, Object> rf = Map.of("type", "json_schema",
+                "json_schema", Map.of("name", schemaName, "schema", schema, "strict", true));
+        return chat(messages, List.of(), null, rf, maxOutputTokens, runTag);
+    }
+
+    private Reply chat(List<Map<String, Object>> messages, List<Map<String, Object>> tools, String toolChoice,
+            Map<String, Object> responseFormat, int maxOutputTokens, String runTag) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", cfg.model());
         if (runTag != null) {
@@ -71,6 +87,9 @@ public class LlmClient {
             body.put("tool_choice", "auto".equals(toolChoice) ? "auto"
                     : Map.of("type", "function", "function", Map.of("name", toolChoice)));
         }
+        if (responseFormat != null) {
+            body.put("response_format", responseFormat);
+        }
         body.put("max_completion_tokens", maxOutputTokens);
         if (cfg.reasoningEffort() != null && !cfg.reasoningEffort().isBlank()) {
             body.put("reasoning_effort", cfg.reasoningEffort());
@@ -79,13 +98,15 @@ public class LlmClient {
             body.put("temperature", cfg.temperature());
         }
         long t0 = System.nanoTime();
-        JsonNode resp = http.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
-                .body(json.writeValueAsString(body))
-                .retrieve()
-                .onStatus(s -> s.isError(), (req, res) -> {
-                    throw new LlmException(res.getStatusCode().value() + ": " + new String(res.getBody().readAllBytes()));
-                })
-                .body(JsonNode.class);
+        String payload = json.writeValueAsString(body);
+        JsonNode resp;
+        try {
+            resp = post(payload);
+        } catch (org.springframework.web.client.ResourceAccessException e) {
+            // Сетевой сбой (оборванное TLS-рукопожатие) — один повтор. Ответ API с ошибкой не повторяем.
+            t0 = System.nanoTime();
+            resp = post(payload);
+        }
         double seconds = (System.nanoTime() - t0) / 1e9;
         JsonNode choice = resp.path("choices").get(0);
         JsonNode msg = choice.path("message");
@@ -106,6 +127,16 @@ public class LlmClient {
         return new Reply(assistant, content, calls, u.path("prompt_tokens").asLong(),
                 u.path("prompt_tokens_details").path("cached_tokens").asLong(0), u.path("completion_tokens").asLong(),
                 choice.path("finish_reason").asString(""), seconds);
+    }
+
+    private JsonNode post(String payload) {
+        return http.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .body(payload)
+                .retrieve()
+                .onStatus(s -> s.isError(), (req, res) -> {
+                    throw new LlmException(res.getStatusCode().value() + ": " + new String(res.getBody().readAllBytes()));
+                })
+                .body(JsonNode.class);
     }
 
     public static class LlmException extends RuntimeException {

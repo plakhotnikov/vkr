@@ -20,11 +20,12 @@ import tools.jackson.databind.json.JsonMapper;
 
 import ru.vkr.rca.app.agent.ProtocolStore;
 import ru.vkr.rca.app.agent.RunProtocol;
-import ru.vkr.rca.app.agent.StepwiseInvestigator;
 import ru.vkr.rca.app.config.RcaProperties;
 import ru.vkr.rca.app.incident.Alert;
 import ru.vkr.rca.app.incident.Incident;
+import ru.vkr.rca.app.eval.ScenarioCards;
 import ru.vkr.rca.app.mcp.TelemetryMcp;
+import ru.vkr.rca.app.run.Investigations;
 
 /**
  * Ручной запуск расследования (решение 7: «сервис + время → один искусственный алерт»),
@@ -36,14 +37,17 @@ public class InvestigationController {
 
     private static final DateTimeFormatter ID_TS = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").withZone(ZoneOffset.UTC);
 
-    private final StepwiseInvestigator investigator;
+    private final Investigations investigations;
+    private final ScenarioCards cards;
     private final TelemetryMcp mcp;
     private final ProtocolStore store;
     private final RcaProperties props;
     private final JsonMapper json = JsonMapper.builder().findAndAddModules().build();
 
-    public InvestigationController(StepwiseInvestigator investigator, TelemetryMcp mcp, ProtocolStore store, RcaProperties props) {
-        this.investigator = investigator;
+    public InvestigationController(Investigations investigations, ScenarioCards cards, TelemetryMcp mcp, ProtocolStore store,
+            RcaProperties props) {
+        this.investigations = investigations;
+        this.cards = cards;
         this.mcp = mcp;
         this.store = store;
         this.props = props;
@@ -54,9 +58,12 @@ public class InvestigationController {
      * @param at время начала (ISO), по умолчанию — сейчас
      * @param fromAlertmanager взять активные алерты
      * @param incidentId повторить запуск по сохранённому инциденту (те же окна)
+     * @param strategy S1 | S3 | S4 | S5, по умолчанию vkr.rca.auto-strategy
+     * @param maxInputTokens C_max
+     * @param scenario id карточки: ответ сравнивается с эталоном (тестирование по инциденту)
      */
-    public record Request(String service, String at, Boolean fromAlertmanager, String incidentId, Integer maxSteps,
-            Long maxInputTokens) {
+    public record Request(String service, String at, Boolean fromAlertmanager, String incidentId, String strategy, Integer maxSteps,
+            Long maxInputTokens, String scenario) {
     }
 
     @PostMapping("/api/investigations")
@@ -84,23 +91,60 @@ public class InvestigationController {
             incident = Incident.fromAlerts("manual-" + ID_TS.format(now), List.of(manual), now, props.before(), props.base());
             store.saveIncident(incident);
         }
-        RcaProperties.Limits d = props.limits();
-        RcaProperties.Limits limits = new RcaProperties.Limits(
-                req.maxSteps() == null ? d.maxSteps() : req.maxSteps(),
-                req.maxInputTokens() == null ? d.maxInputTokens() : req.maxInputTokens(),
-                d.maxTime(), d.reserveTokens(), d.stallSteps(), d.maxOutputTokens());
-        RunProtocol p = investigator.run(incident, limits);
+        RunProtocol p = investigations.run(incident, req.strategy(), req.maxInputTokens(), req.maxSteps(), req.scenario());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("run_id", p.runId);
+        out.put("strategy", p.strategy);
         out.put("incident", incident.id());
         out.put("stop_reason", p.stopReason);
         out.put("usage", p.usage);
         out.put("timing", p.timing);
         out.put("tool_calls", p.calls.size());
         out.put("error", p.error);
+        if (p.context != null) {
+            out.put("context", Map.of("signals_total", p.context.getOrDefault("signals_total", 0),
+                    "signals_packed", p.context.getOrDefault("signals_packed", 0),
+                    "suspects", p.context.getOrDefault("suspects", List.of())));
+        }
         out.put("answer", p.answer);
         out.put("ref_check", p.refCheck);
+        out.put("evaluation", p.evaluation);
         return out;
+    }
+
+    /** Инциденты, созданные не раньше {@code since} (ISO): по ним скрипт сценария находит свой инцидент. */
+    @GetMapping("/api/incidents")
+    public List<Map<String, Object>> incidents(@org.springframework.web.bind.annotation.RequestParam(required = false) String since)
+            throws java.io.IOException {
+        Instant from = since == null ? Instant.EPOCH : Instant.parse(since);
+        java.nio.file.Path dir = store.root().resolve("incidents");
+        if (!java.nio.file.Files.isDirectory(dir)) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        try (var files = java.nio.file.Files.list(dir)) {
+            for (java.nio.file.Path f : files.filter(x -> x.toString().endsWith(".json")).toList()) {
+                Incident inc = json.readValue(java.nio.file.Files.readString(f), Incident.class);
+                if (!inc.tRun().isBefore(from)) {
+                    out.add(Map.of("id", inc.id(), "t_run", inc.tRun().toString(), "t0", inc.t0().toString(),
+                            "alerts", inc.alerts().stream().map(a -> a.name() + ":" + ru.vkr.rca.app.oneshot.OneShotInvestigator
+                                    .alertServices(new Incident(inc.id(), List.of(a), inc.t0(), inc.tRun(), inc.window(), inc.baseline())))
+                                    .toList()));
+                }
+            }
+        }
+        out.sort(java.util.Comparator.comparing(m -> String.valueOf(m.get("t_run"))));
+        return out;
+    }
+
+    @GetMapping("/api/scenarios")
+    public List<String> scenarios() {
+        return cards.ids();
+    }
+
+    @GetMapping("/api/scenarios/{id}")
+    public ResponseEntity<Map<String, Object>> scenario(@PathVariable String id) {
+        return cards.get(id).map(ResponseEntity::ok).orElse(ResponseEntity.notFound().build());
     }
 
     @GetMapping(value = "/api/runs/{runId}", produces = MediaType.APPLICATION_JSON_VALUE)

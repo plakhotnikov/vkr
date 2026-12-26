@@ -67,7 +67,7 @@ public class PrometheusMetricsProvider implements MetricsProvider {
             String name = labels.remove("__name__");
             List<MetricSeries.Point> points = new ArrayList<>();
             for (JsonNode p : r.path("values")) {
-                points.add(new MetricSeries.Point(Instant.ofEpochMilli((long) (p.get(0).asDouble() * 1000)), p.get(1).asDouble()));
+                points.add(new MetricSeries.Point(Instant.ofEpochMilli((long) (p.get(0).asDouble() * 1000)), num(p.get(1))));
             }
             out.add(new MetricSeries(service(labels), name == null ? query : name, labels, points,
                     new Provenance("prometheus", query, "series:" + i++)));
@@ -80,13 +80,28 @@ public class PrometheusMetricsProvider implements MetricsProvider {
         JsonNode data = get("/api/v1/query", Map.of("query", query, "time", String.valueOf(at.getEpochSecond())));
         List<Sample> out = new ArrayList<>();
         if ("scalar".equals(data.path("resultType").asString())) {
-            out.add(new Sample(Map.of(), data.path("result").get(1).asDouble()));
+            out.add(new Sample(Map.of(), num(data.path("result").get(1))));
             return out;
         }
         for (JsonNode r : data.path("result")) {
-            out.add(new Sample(labels(r.path("metric")), r.path("value").get(1).asDouble()));
+            out.add(new Sample(labels(r.path("metric")), num(r.path("value").get(1))));
         }
         return out;
+    }
+
+    /**
+     * Значение точки: Prometheus отдаёт его строкой, в том числе «NaN» и «+Inf» (0/0, histogram_quantile
+     * без трафика). Jackson 3 {@code asDouble()} такие строки не принимает — разбираем сами.
+     */
+    static double num(JsonNode v) {
+        if (v.isNumber()) {
+            return v.asDouble();
+        }
+        return switch (v.asString()) {
+            case "+Inf", "Inf" -> Double.POSITIVE_INFINITY;
+            case "-Inf" -> Double.NEGATIVE_INFINITY;
+            default -> Double.parseDouble(v.asString()); // «NaN» Java разбирает сама
+        };
     }
 
     @Override

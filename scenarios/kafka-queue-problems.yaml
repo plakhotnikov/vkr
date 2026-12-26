@@ -4,6 +4,7 @@ inject:
   kind: flag
   name: kafkaQueueProblems
   value: "on"
+  restart: checkout   # механика стенда (решение 54), не эталон: checkout читает флаг только при старте
 ground_truth:
   service: kafka
   cause_group: messaging

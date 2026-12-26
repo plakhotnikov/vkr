@@ -19,6 +19,8 @@ public class TelemetryMcp {
 
     public static final String META_WINDOW_START = "vkr/windowStart";
     public static final String META_WINDOW_END = "vkr/windowEnd";
+    public static final String META_BASELINE_START = "vkr/baselineStart";
+    public static final String META_RAW = "vkr/raw";
 
     private final McpSyncClient client;
 
@@ -48,7 +50,19 @@ public class TelemetryMcp {
     }
 
     public Result call(String name, Map<String, Object> args, Instant windowStart, Instant windowEnd) {
-        Map<String, Object> meta = Map.of(META_WINDOW_START, windowStart.toString(), META_WINDOW_END, windowEnd.toString());
+        return call(name, args, Map.of(META_WINDOW_START, windowStart.toString(), META_WINDOW_END, windowEnd.toString()));
+    }
+
+    /**
+     * Вызов от самой платформы (сбор данных однократных стратегий): окна W и B в {@code _meta},
+     * результат без обрезки ({@code vkr/raw}). Модель такой вызов сделать не может — _meta задаёт платформа.
+     */
+    public Result callRaw(String name, Map<String, Object> args, Instant windowStart, Instant windowEnd, Instant baselineStart) {
+        return call(name, args, Map.of(META_WINDOW_START, windowStart.toString(), META_WINDOW_END, windowEnd.toString(),
+                META_BASELINE_START, baselineStart.toString(), META_RAW, "true"));
+    }
+
+    private Result call(String name, Map<String, Object> args, Map<String, Object> meta) {
         McpSchema.CallToolResult r = client.callTool(new McpSchema.CallToolRequest(name, args, meta));
         StringBuilder sb = new StringBuilder();
         for (McpSchema.Content c : r.content()) {

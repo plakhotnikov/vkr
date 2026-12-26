@@ -1,0 +1,259 @@
+{
+  "answer" : {
+    "hypotheses" : [ {
+      "subtype" : "product-catalog is returning errors, causing frontend recommendation/API failures",
+      "recommendations" : [ {
+        "evidence" : [ "S1", "S3", "S4", "S5", "S6" ],
+        "action" : "Check product-catalog logs and recent traces around 13:05 for the failing requests and error messages.",
+        "kind" : "check"
+      }, {
+        "evidence" : [ "S1", "S5" ],
+        "action" : "Check whether product-catalog had a bad deploy/config change or dependency outage starting near 13:05.",
+        "kind" : "check"
+      }, {
+        "evidence" : [ "S1", "S3", "S6" ],
+        "action" : "Mitigate by rolling back or restarting product-catalog if a recent change correlates with the error spike.",
+        "kind" : "fix"
+      } ],
+      "explanation" : "product-catalog is the deepest strongly anomalous service in the call path and shows its own error ratio jumping from 0% to 8% [S1]. Frontend and frontend-proxy errors rise at the same time [S3][S6], and frontend recommendation requests show a sharp error increase [S5], consistent with errors propagating upward from product-catalog rather than originating at the proxy.",
+      "service" : "product-catalog",
+      "evidence" : [ "S1", "S3", "S5", "S6" ],
+      "cause_group" : "code_error"
+    }, {
+      "subtype" : "flagd dependency is degraded and may be contributing to some upstream request failures",
+      "recommendations" : [ {
+        "evidence" : [ "S2" ],
+        "action" : "Check flagd service health, error logs, and any recent rollout or config change.",
+        "kind" : "check"
+      }, {
+        "evidence" : [ "S2" ],
+        "action" : "Verify whether callers are retrying or failing open/closed when flagd evaluations fail.",
+        "kind" : "check"
+      } ],
+      "explanation" : "flagd shows a noticeable increase in evaluation errors [S2], and multiple services call it. However, it is less strongly implicated than product-catalog because the main observed alert path and strongest anomalies line up more directly with product-catalog and frontend.",
+      "service" : "flagd",
+      "evidence" : [ "S2" ],
+      "cause_group" : "dependency_failure"
+    } ],
+    "missing" : [ "No Kubernetes deployment/event data to confirm whether product-catalog or flagd changed during the incident window.", "No service logs or trace breakdown for product-catalog to pinpoint the exact failing endpoint or exception.", "No latency/CPU/memory saturation metrics to rule in or out resource exhaustion." ]
+  },
+  "calls" : [ {
+    "id" : "D1",
+    "tool" : "get_signals",
+    "args" : { },
+    "ok" : true,
+    "seconds" : 0.045,
+    "chars" : 8261
+  }, {
+    "id" : "D2",
+    "tool" : "service_graph",
+    "args" : {
+      "end" : "2026-12-13T12:51:14.343Z",
+      "start" : "2026-12-13T11:51:14.343Z"
+    },
+    "ok" : true,
+    "seconds" : 0.061,
+    "chars" : 3589
+  }, {
+    "id" : "D3",
+    "tool" : "service_graph",
+    "args" : {
+      "end" : "2026-12-13T13:06:59.405594Z",
+      "start" : "2026-12-13T12:51:14.343Z"
+    },
+    "ok" : true,
+    "seconds" : 0.026,
+    "chars" : 3023
+  } ],
+  "context" : {
+    "alert_services" : [ "frontend-proxy" ],
+    "signals_total" : 6,
+    "sources" : {
+      "metrics" : {
+        "ok" : true,
+        "signals" : 3,
+        "wait_seconds" : 0.33
+      },
+      "spans" : {
+        "ok" : true,
+        "signals" : 2,
+        "wait_seconds" : 0.72
+      },
+      "logs" : {
+        "ok" : true,
+        "signals" : 1,
+        "wait_seconds" : 1.23
+      },
+      "k8s" : {
+        "ok" : true,
+        "signals" : 0,
+        "wait_seconds" : 0.0
+      },
+      "service_graph" : {
+        "ok" : true,
+        "edges" : 26
+      }
+    },
+    "graph_edges" : 26,
+    "ranking_note" : null,
+    "candidates" : 17,
+    "suspects" : [ {
+      "service" : "product-catalog",
+      "rank" : 1.0,
+      "anomaly" : 1.0,
+      "k8s" : false,
+      "depth" : 2,
+      "worstCallee" : null,
+      "worstCalleeAnomaly" : 0.0,
+      "alerted" : false
+    }, {
+      "service" : "flagd",
+      "rank" : 0.21,
+      "anomaly" : 0.21,
+      "k8s" : false,
+      "depth" : 3,
+      "worstCallee" : null,
+      "worstCalleeAnomaly" : 0.0,
+      "alerted" : false
+    }, {
+      "service" : "frontend",
+      "rank" : 0.2,
+      "anomaly" : 1.0,
+      "k8s" : false,
+      "depth" : 1,
+      "worstCallee" : "product-catalog",
+      "worstCalleeAnomaly" : 1.0,
+      "alerted" : false
+    }, {
+      "service" : "frontend-proxy",
+      "rank" : 0.2,
+      "anomaly" : 1.0,
+      "k8s" : false,
+      "depth" : 0,
+      "worstCallee" : "frontend",
+      "worstCalleeAnomaly" : 1.0,
+      "alerted" : true
+    }, {
+      "service" : "accounting",
+      "rank" : 0.0,
+      "anomaly" : 0.0,
+      "k8s" : false,
+      "depth" : 3,
+      "worstCallee" : null,
+      "worstCalleeAnomaly" : 0.0,
+      "alerted" : false
+    } ],
+    "settings" : {
+      "dDown" : 3,
+      "dUp" : 1,
+      "gamma" : 0.8,
+      "delta" : 0.3,
+      "topK" : 5,
+      "noGraphThreshold" : 0.5,
+      "k8sStrong" : 0.8,
+      "maxInputTokens" : 8000,
+      "maxOutputTokens" : 4000,
+      "aliases" : {
+        "postgresql" : "astronomy-db",
+        "redis" : "valkey-cart"
+      },
+      "ignoreServices" : [ "user", "unknown", "otelcol-contrib" ],
+      "edgeLimit" : 25
+    },
+    "fixed_tokens" : 1551,
+    "signal_budget" : 6449,
+    "signals_packed" : 6,
+    "signals_packed_guaranteed" : 4,
+    "signal_tokens" : 262,
+    "estimated_input_tokens" : 1813,
+    "suspects_without_signal" : [ "accounting" ],
+    "prompt" : "Incident inc-20261213T130659-4f28bb. Firing alerts:\n- HighErrorRate severity=critical labels={service_name=frontend-proxy} started=2026-12-13T13:06:14.343Z Доля ошибок frontend-proxy выше 5%\nAnalysis window W: 2026-12-13T12:51:14.343Z .. 2026-12-13T13:06:59.405594Z (UTC). Baseline B: 2026-12-13T11:51:14.343Z .. 2026-12-13T12:51:14.343Z.\n\nSuspects ranked by rules (deepest anomalous service along the call graph; anomaly = max signal score):\n1. product-catalog rank=1.00 anomaly=1.00\n2. flagd rank=0.21 anomaly=0.21\n3. frontend rank=0.20 anomaly=1.00 worst_callee=product-catalog(1.00)\n4. frontend-proxy rank=0.20 anomaly=1.00 alerted worst_callee=frontend(1.00)\n5. accounting rank=0.00 anomaly=0.00\n\nCall graph edges among candidates (client -> server: calls/min and failed share, baseline B -> window W):\npayment -> flagd: 0.1/min 14% failed -> 0.4/min 34% failed\ncheckout -> payment: 2.0/min 7% failed -> 3.1/min 0% failed\nfrontend -> checkout: 1.9/min 6% failed -> 3.1/min 0% failed\nload-generator -> frontend-proxy: 34.8/min 2% failed -> 57.3/min 1.0% failed\nfrontend -> product-catalog: 29.5/min 0.6% failed -> 55.9/min 1% failed\nfrontend-proxy -> frontend: 36.8/min 1% failed -> 63.1/min 0.9% failed\naccounting -> astronomy-db: 2.0/min 0% failed -> 3.4/min 0% failed\nad -> flagd: 0.0/min 100% failed -> 0.1/min 100% failed\ncart -> flagd: 6.3/min 0% failed -> 10.3/min 0% failed\ncart -> valkey-cart: 33.0/min 0% failed -> 52.6/min 0% failed\ncheckout -> accounting (async): 1.9/min 0% failed -> 3.1/min 0% failed\ncheckout -> cart: 3.9/min 0% failed -> 6.1/min 0% failed\ncheckout -> currency: 5.5/min 0% failed -> 8.2/min 0% failed\ncheckout -> email: 1.8/min 0% failed -> 3.1/min 0% failed\ncheckout -> fraud-detection (async): 1.9/min 0% failed -> 3.1/min 0% failed\ncheckout -> product-catalog: 3.5/min 0% failed -> 5.1/min 0% failed\ncheckout -> shipping: 3.9/min 0% failed -> 6.1/min 0% failed\nfraud-detection -> flagd: 0.0/min 100% failed -> 0.1/min 100% failed\nfrontend -> ad: 3.1/min 0% failed -> 4.8/min 0% failed\nfrontend -> cart: 14.8/min 0% failed -> 23.8/min 0% failed\nfrontend -> recommendation: 2.8/min 0% failed -> 5.9/min 0% failed\nload-generator -> flagd: 4.8/min 0% failed -> 7.6/min 0% failed\nproduct-catalog -> astronomy-db: 37.6/min 0% failed -> 67.7/min 0% failed\nrecommendation -> flagd: 0.0/min 100% failed -> 0.1/min 100% failed\nrecommendation -> product-catalog: 3.1/min 0% failed -> 5.9/min 0% failed\n\nSignals (anomalies vs baseline; cite ids as evidence):\n[S1] product-catalog metric 1.00: error_ratio 0% -> 8% since 13:05 (z=7.7)\n[S2] flagd span 0.21: operation \"flagd.evaluation.v2.Service/EventStream\": errors 65% -> 86% of ~7 calls since 12:53, e.g. trace f82e644d7207981d74adf3f8f9302deb\n[S3] frontend metric 1.00: error_ratio 0% -> 8% since 13:05 (z=7.9)\n[S4] frontend log 0.65: log error x12 in W (4.0/min since 13:04 vs 0.3/min in B): \"API request failed\"\n[S5] frontend span 0.54: operation \"GET /api/recommendations\": errors 3% -> 57% of ~14 calls since 13:05, e.g. trace b45d849c936456016ba1bbe9e9bda50e\n[S6] frontend-proxy metric 1.00: error_ratio 0% -> 8% since 13:05 (z=7.7)\n"
+  },
+  "error" : null,
+  "evaluation" : {
+    "scenario" : "product-catalog-failure",
+    "split" : "train",
+    "truth_services" : [ "product-catalog" ],
+    "truth_cause" : "code_error",
+    "answer_services" : [ "product-catalog", "flagd" ],
+    "answer_cause_1" : "code_error",
+    "hit_at_1" : true,
+    "hit_at_3" : true,
+    "truth_rank" : 1,
+    "cause_at_1" : true
+  },
+  "incident" : {
+    "id" : "inc-20261213T130659-4f28bb",
+    "alerts" : [ {
+      "name" : "HighErrorRate",
+      "labels" : {
+        "alertname" : "HighErrorRate",
+        "service_name" : "frontend-proxy",
+        "severity" : "critical"
+      },
+      "severity" : "critical",
+      "startsAt" : "2026-12-13T13:06:14.343Z",
+      "status" : "firing",
+      "annotations" : {
+        "summary" : "Доля ошибок frontend-proxy выше 5%",
+        "value" : "7.692%"
+      }
+    } ],
+    "t0" : "2026-12-13T13:06:14.343Z",
+    "tRun" : "2026-12-13T13:06:59.405594Z",
+    "window" : {
+      "start" : "2026-12-13T12:51:14.343Z",
+      "end" : "2026-12-13T13:06:59.405594Z"
+    },
+    "baseline" : {
+      "start" : "2026-12-13T11:51:14.343Z",
+      "end" : "2026-12-13T12:51:14.343Z"
+    }
+  },
+  "limits" : {
+    "maxSteps" : 1,
+    "maxInputTokens" : 8000,
+    "maxTime" : "PT5M",
+    "reserveTokens" : 0,
+    "stallSteps" : 0,
+    "maxOutputTokens" : 4000
+  },
+  "model" : "gpt-5.4-mini",
+  "promptVersion" : "oneshot-v1",
+  "refCheck" : [ {
+    "hypothesis" : 1,
+    "refs" : 14,
+    "exist" : 14,
+    "on_topic" : 4,
+    "unknown" : [ ]
+  }, {
+    "hypothesis" : 2,
+    "refs" : 3,
+    "exist" : 3,
+    "on_topic" : 3,
+    "unknown" : [ ]
+  } ],
+  "runId" : "20261213T130707-s4-ca5f18",
+  "scenario" : "product-catalog-failure",
+  "startedAt" : "2026-12-13T13:07:07.034732Z",
+  "steps" : [ {
+    "step" : 1,
+    "input_tokens" : 1734,
+    "estimated_input_tokens" : 1813,
+    "output_tokens" : 566,
+    "finish_reason" : "stop"
+  } ],
+  "stopReason" : "final_answer",
+  "strategy" : "S4",
+  "timing" : {
+    "total_seconds" : 5.07,
+    "tools_seconds" : 0.13,
+    "llm_seconds" : 4.92
+  },
+  "usage" : {
+    "output_tokens" : 566,
+    "input_tokens" : 1734,
+    "llm_requests" : 1,
+    "cached_input_tokens" : 0
+  }
+}
