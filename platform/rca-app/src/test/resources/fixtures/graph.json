@@ -1,0 +1,7 @@
+{"edges":[
+ {"client":"frontend","server":"checkout","type":"","requests":600,"failed":72},
+ {"client":"checkout","server":"payment","type":"","requests":300,"failed":150},
+ {"client":"checkout","server":"cart","type":"","requests":300,"failed":0},
+ {"client":"checkout","server":"accounting","type":"messaging_system","requests":120,"failed":0},
+ {"client":"cart","server":"redis","type":"database","requests":900,"failed":1},
+ {"client":"payment","server":"flagd","type":"","declared":true}]}

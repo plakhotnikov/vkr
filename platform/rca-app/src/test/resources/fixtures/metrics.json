@@ -1,0 +1,4 @@
+{"series":[
+ {"labels":{"service_name":"payment"},"points":[["12:01:00",0.0],["12:02:00",0.512]]},
+ {"labels":{"service_name":"checkout"},"points":[["12:01:00",0.001],["12:02:00",0.24]]},
+ {"labels":{},"points":[["12:01:00",1]]}]}

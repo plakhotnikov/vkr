@@ -25,6 +25,7 @@
 
 - [Отчёт спринта 3](docs/sprint3-prototype.md): сигналы, подозреваемые по графу, упаковка в лимит, стратегии S1–S6, тестирование по карточкам, результаты.
 - [4.3. Хранение](docs/4.3-storage.md): PostgreSQL, ER-диаграмма, REST API.
+- [rca-app](platform/rca-app/README.md): слои приложения, контракт OpenAPI, сборка и проверка.
 - [scenarios/](scenarios/): 16 карточек (5 тренировочных, 11 проверочных), поломки Chaos Mesh — в `scenarios/chaos/`, исключённые — в `scenarios/excluded/`.
 - [platform/topology/otel-demo.yaml](platform/topology/otel-demo.yaml): граф сервисов, описанный вручную, — для работы без трассировок.
 - `stand/scenario.sh <сценарий>` — тестирование по инциденту; `stand/series.sh` — серия; `stand/summarize.py <серия>` — сводка AC@1 / токены / время.
