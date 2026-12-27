@@ -1,0 +1,17 @@
+id: shipping-bad-config
+split: test
+inject:
+  kind: kubectl
+  apply: "set env deploy/shipping QUOTE_ADDR=http://quote:8089"
+  revert: "set env deploy/shipping QUOTE_ADDR=http://quote:8080"
+ground_truth:
+  service: shipping
+  cause_group: bad_deploy_or_config
+  subtype: "После деплоя shipping обращается к quote по неверному порту; quote исправен"
+  reference_actions:
+    - "сравнить конфигурацию shipping до и после деплоя (QUOTE_ADDR)"
+    - "откатить деплой shipping"
+expected_symptoms:
+  - "новый под shipping, ошибки shipping и checkout; запросов к quote нет"
+  - "алерт HighErrorRate по shipping и/или checkout"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

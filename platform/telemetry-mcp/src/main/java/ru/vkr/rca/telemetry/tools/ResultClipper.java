@@ -16,6 +16,10 @@ public class ResultClipper {
         this.limit = props.maxResultChars() > 0 ? props.maxResultChars() : 6000;
     }
 
+    public String json(Object payload) {
+        return json.writeValueAsString(payload);
+    }
+
     public String clip(Object payload) {
         return clip(json.writeValueAsString(payload), limit);
     }

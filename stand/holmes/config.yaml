@@ -1,10 +1,18 @@
 # HolmesGPT (S6) на тех же источниках, что и платформа. Запуск — stand/holmes/ask.sh.
 # Модель идёт через общий LLM-прокси (решение 20): api_base задаётся в ask.sh.
 toolsets:
+  # Включены у HolmesGPT по умолчанию, но работают на хосте: bash прочтёт карточки сценариев с эталоном,
+  # docker — весь кластер в обход прав из rbac.yaml. Остаются только источники телеметрии и Kubernetes.
+  bash: {enabled: false}
+  docker/core: {enabled: false}
+  helm/core: {enabled: false}
+  internet: {enabled: false}
+  connectivity_check: {enabled: false}
   kubernetes/core:
     enabled: true
+  # Логи — только из Loki, как у нашего агента: логи подов напрямую обходят маску имён флагов (решение 70).
   kubernetes/logs:
-    enabled: true
+    enabled: false
   prometheus/metrics:
     enabled: true
     config:

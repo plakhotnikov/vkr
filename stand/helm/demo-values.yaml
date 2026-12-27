@@ -3,7 +3,8 @@
 #   * трассировки -> Tempo, логи -> Loki, метрики -> Prometheus (как в архитектуре ВКР);
 #   * Jaeger, OpenSearch, Grafana и ИИ-компоненты демо выключены ради памяти;
 #   * в Collector добавлен servicegraph — рёбра графа сервисов из трассировок (решение 11);
-#   * включён Alertmanager с правилами и webhook на платформу (решение 7).
+#   * включён Alertmanager с правилами и webhook на платформу (решение 7);
+#   * имена флагов-поломок в логах маскируются в Collector (решение 52).
 
 components:
   # Встроенные в демо LLM-компоненты не нужны: LLM-часть — наша платформа.
@@ -63,6 +64,16 @@ opentelemetry-collector:
           insecure: true
         sending_queue:
           batch: {}
+    processors:
+      # Решение 52: имена поломок (флагов) в логах маскируются — иначе модель читает ответ из лога
+      # («FeatureFlag 'kafkaQueueProblems' is enabled»). Одинаково для всех стратегий, включая HolmesGPT.
+      transform/mask_feature_flags:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - replace_pattern(body, "(adFailure|adHighCpu|adManualGc|aiRunawayAgent|aiSlowResponse|cartFailure|emailMemoryLeak|emitRawPii|failedReadinessProbe|imageSlowLoad|intlShippingSlowdown|kafkaConsumerDead|kafkaQueueProblems|loadGeneratorFloodHomepage|loadGeneratorVUs|paymentFailure|paymentUnreachable|productCatalogFailure|productCatalogLockContention|recommendationCacheFailure|llmInaccurateResponse|llmRateLimitError)", "<feature-flag>") where IsString(body)
+              - replace_all_patterns(attributes, "value", "(adFailure|adHighCpu|adManualGc|aiRunawayAgent|aiSlowResponse|cartFailure|emailMemoryLeak|emitRawPii|failedReadinessProbe|imageSlowLoad|intlShippingSlowdown|kafkaConsumerDead|kafkaQueueProblems|loadGeneratorFloodHomepage|loadGeneratorVUs|paymentFailure|paymentUnreachable|productCatalogFailure|productCatalogLockContention|recommendationCacheFailure|llmInaccurateResponse|llmRateLimitError)", "<feature-flag>")
     connectors:
       span_metrics: {}
       service_graph:
@@ -89,6 +100,7 @@ opentelemetry-collector:
           receivers: [otlp, kafkametrics, span_metrics, service_graph, prometheus/ad]
           exporters: [otlp_http/prometheus]
         logs:
+          processors: [memory_limiter, resource_detection, resource, transform/sanitize_logs, transform/mask_feature_flags]
           exporters: [otlp_http/loki]
         profiles:
           exporters: [debug]
@@ -107,8 +119,11 @@ prometheus:
         resolve_timeout: 5m
       route:
         receiver: vkr-platform
-        group_by: [alertname, service_name]
-        group_wait: 30s
+        # Решение 71: алерты одного namespace — одна группа = один инцидент. Ждём 2 мин, чтобы
+        # собрать алерты, пришедшие следом (Kafka: рестарт accounting и лаг fraud-detection).
+        # Ограничение: одна поломка в системе за раз. Метка namespace есть у каждого правила ниже.
+        group_by: [namespace]
+        group_wait: 2m
         group_interval: 2m
         repeat_interval: 1h
       receivers:
@@ -136,6 +151,7 @@ prometheus:
               for: 1m
               labels:
                 severity: critical
+                namespace: otel-demo
               annotations:
                 summary: "Доля ошибок {{ $labels.service_name }} выше 5%"
                 value: "{{ $value | humanizePercentage }}"
@@ -147,6 +163,7 @@ prometheus:
               for: 1m
               labels:
                 severity: warning
+                namespace: otel-demo
               annotations:
                 summary: "p95 задержки {{ $labels.service_name }} выше 1.5 с"
                 value: "{{ $value }} ms"
@@ -156,6 +173,7 @@ prometheus:
               for: 1m
               labels:
                 severity: warning
+                namespace: otel-demo
               annotations:
                 summary: "Отставание группы {{ $labels.group }} в Kafka"
                 value: "{{ $value }}"
@@ -163,6 +181,25 @@ prometheus:
               expr: increase(k8s_container_restarts[5m]) > 0
               labels:
                 severity: warning
+                namespace: otel-demo
               annotations:
                 summary: "Перезапуск контейнера {{ $labels.k8s_container_name }}"
+            - alert: ContainerHighCpu
+              expr: sum by (container) (rate(container_cpu_usage_seconds_total{namespace="otel-demo", container!="", container!="POD"}[2m])) > 0.8
+              for: 1m
+              labels:
+                severity: warning
+                namespace: otel-demo
+              annotations:
+                summary: "Контейнер {{ $labels.container }} занимает больше 0.8 ядра"
+                value: "{{ $value }}"
+            - alert: DeploymentUnavailable
+              expr: k8s_deployment_desired{k8s_namespace_name="otel-demo"} - k8s_deployment_available > 0
+              for: 1m
+              labels:
+                severity: critical
+                namespace: otel-demo
+              annotations:
+                summary: "У {{ $labels.k8s_deployment_name }} не хватает готовых подов"
+                value: "{{ $value }}"
   alertmanagerFiles: null

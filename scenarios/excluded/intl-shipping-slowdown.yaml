@@ -1,0 +1,17 @@
+id: intl-shipping-slowdown
+split: test
+inject:
+  kind: flag
+  name: intlShippingSlowdown
+  value: "10sec"
+ground_truth:
+  service: shipping
+  cause_group: latency
+  subtype: "Задержка 10 с в shipping для зарубежных адресов"
+  reference_actions:
+    - "проверить медленные трассы shipping по стране адреса"
+    - "откатить изменение shipping"
+expected_symptoms:
+  - "рост p95 shipping, за ним checkout"
+  - "алерт HighLatencyP95 по shipping и/или checkout"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

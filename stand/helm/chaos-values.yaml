@@ -1,0 +1,12 @@
+# Chaos Mesh (чарт 2.8.10) для поломок, которых нет среди флагов демо: сеть, отказ пода.
+# Объекты поломок создаём в namespace chaos-mesh: их события не попадают в телеметрию otel-demo,
+# иначе модель прочтёт название поломки в событиях K8s (как имена флагов в логах, решение 52).
+controllerManager:
+  replicaCount: 1
+  resources:
+    limits: {memory: 256Mi}
+chaosDaemon:
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock
+dashboard: {create: false}
+dnsServer: {create: false}

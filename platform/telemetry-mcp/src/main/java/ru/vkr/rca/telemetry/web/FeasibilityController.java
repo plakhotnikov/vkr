@@ -21,7 +21,7 @@ import ru.vkr.rca.telemetry.provider.AlertmanagerProvider;
 import ru.vkr.rca.telemetry.provider.ClusterProvider;
 import ru.vkr.rca.telemetry.provider.LogsProvider;
 import ru.vkr.rca.telemetry.provider.MetricsProvider;
-import ru.vkr.rca.telemetry.provider.TopologyProvider;
+import ru.vkr.rca.telemetry.provider.Topologies;
 import ru.vkr.rca.telemetry.provider.TracesProvider;
 
 /**
@@ -35,11 +35,11 @@ public class FeasibilityController {
     private final LogsProvider logs;
     private final TracesProvider traces;
     private final ClusterProvider cluster;
-    private final TopologyProvider topology;
+    private final Topologies topology;
     private final AlertmanagerProvider alerts;
 
     public FeasibilityController(MetricsProvider metrics, LogsProvider logs, TracesProvider traces,
-            ClusterProvider cluster, TopologyProvider topology, AlertmanagerProvider alerts) {
+            ClusterProvider cluster, Topologies topology, AlertmanagerProvider alerts) {
         this.metrics = metrics;
         this.logs = logs;
         this.traces = traces;
@@ -119,7 +119,7 @@ public class FeasibilityController {
             return m;
         }));
         sources.put("service_graph", section(() -> {
-            List<Edge> edges = topology.edges(start, end);
+            List<Edge> edges = topology.edges(null, start, end);
             List<String> lines = new ArrayList<>();
             edges.forEach(e -> lines.add("%s -> %s [%s] req=%.0f failed=%.0f".formatted(e.client(), e.server(),
                     e.connectionType().isEmpty() ? "sync" : e.connectionType(), e.requests(), e.failed())));

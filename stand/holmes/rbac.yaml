@@ -1,0 +1,27 @@
+# Доступ HolmesGPT к кластеру: только чтение объектов otel-demo и без ConfigMap — в flagd-config
+# видно, какая поломка включена (как имена флагов в логах, решение 52). Логов подов тоже нет:
+# они обходят маску в Collector, логи берутся из Loki. Объекты Chaos Mesh —
+# в другом namespace. Наш агент тоже этого не видит: k8s_get отдаёт сервисы, поды и события.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: holmes, namespace: otel-demo}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: holmes, namespace: otel-demo}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, endpoints, events, persistentvolumeclaims, replicationcontrollers]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: holmes, namespace: otel-demo}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: holmes}
+subjects: [{kind: ServiceAccount, name: holmes, namespace: otel-demo}]

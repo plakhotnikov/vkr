@@ -72,7 +72,7 @@ public class LokiLogsProvider implements LogsProvider {
         JsonNode data = get("/loki/api/v1/query", Map.of("query", query, "time", String.valueOf(Http.nanos(at))));
         List<MetricsProvider.Sample> out = new ArrayList<>();
         for (JsonNode r : data.path("result")) {
-            out.add(new MetricsProvider.Sample(PrometheusMetricsProvider.labels(r.path("metric")), r.path("value").get(1).asDouble()));
+            out.add(new MetricsProvider.Sample(PrometheusMetricsProvider.labels(r.path("metric")), PrometheusMetricsProvider.num(r.path("value").get(1))));
         }
         return out;
     }

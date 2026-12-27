@@ -1,0 +1,13 @@
+# Под astronomy-db отрезан от сети: теряются все его исходящие пакеты.
+# Объект — в namespace chaos-mesh: его события не попадают в телеметрию otel-demo (подсказка модели).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: {name: db-network-partition, namespace: chaos-mesh}
+spec:
+  mode: all
+  selector:
+    namespaces: [otel-demo]
+    labelSelectors: {app.kubernetes.io/name: astronomy-db}
+  action: loss
+  direction: to
+  loss: {loss: '100', correlation: '0'}

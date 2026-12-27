@@ -1,0 +1,17 @@
+id: cart-low-memory
+split: test
+inject:
+  kind: kubectl
+  apply: "set resources deploy/cart --limits=memory=50Mi"
+  revert: "set resources deploy/cart --limits=memory=160Mi"
+ground_truth:
+  service: cart
+  cause_group: resource_exhaustion
+  subtype: "Лимит памяти cart ниже рабочего объёма: OOMKilled и перезапуски"
+  reference_actions:
+    - "проверить память и причину перезапусков пода cart"
+    - "вернуть лимит памяти cart"
+expected_symptoms:
+  - "OOMKilled и перезапуски cart, ошибки frontend и checkout"
+  - "алерт ContainerRestarts по cart"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

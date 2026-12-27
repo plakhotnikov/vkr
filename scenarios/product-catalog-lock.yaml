@@ -1,0 +1,18 @@
+# Блокировку держит product-catalog, ждут внутри БД: засчитывается любой из двух (как kafka, решение 53).
+id: product-catalog-lock
+split: test
+inject:
+  kind: flag
+  name: productCatalogLockContention
+  value: "on"
+ground_truth:
+  services: [product-catalog, astronomy-db]
+  cause_group: latency
+  subtype: "Блокировка таблицы catalog.products (ACCESS EXCLUSIVE на 30 с): запросы каталога ждут"
+  reference_actions:
+    - "проверить блокировки в PostgreSQL (pg_locks, pg_stat_activity)"
+    - "снять блокирующую транзакцию, откатить изменение product-catalog"
+expected_symptoms:
+  - "рост p95 product-catalog, frontend, recommendation, checkout"
+  - "алерт HighLatencyP95 по product-catalog"
+expected_rules: hit    # ожидание до прогона: справится ли S1 (только правила)

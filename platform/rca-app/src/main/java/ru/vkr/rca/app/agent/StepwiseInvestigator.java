@@ -1,17 +1,12 @@
 package ru.vkr.rca.app.agent;
 
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.regex.Matcher;
+import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,124 +15,106 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import ru.vkr.rca.app.config.RcaProperties;
-import ru.vkr.rca.app.incident.Alert;
 import ru.vkr.rca.app.incident.Incident;
 import ru.vkr.rca.app.llm.LlmClient;
 import ru.vkr.rca.app.llm.TokenEstimator;
 import ru.vkr.rca.app.mcp.TelemetryMcp;
+import ru.vkr.rca.app.oneshot.ContextBuilder;
+import ru.vkr.rca.app.oneshot.OneShotInvestigator;
+import ru.vkr.rca.app.run.DiagnosisStrategy;
+import ru.vkr.rca.app.run.RunOptions;
 
 /**
- * Пошаговая диагностика через LLM + MCP — прототип S5 (docs/4.4, раздел 5).
+ * S5 — пошаговая диагностика через LLM + MCP (docs/4.4, раздел 5).
  *
- * <p>Платформа отдаёт модели инструменты MCP-сервера как function tools, сама выполняет вызовы
- * (номера R1, R2, …) и ведёт протокол. Модель заканчивает вызовом {@code final_answer} со схемой H.
- * В прототипе агент стартует с чистого листа: сводка S4 (сигналы + граф) появится в спринте 3.
+ * <p>Старт — то же сообщение, что получает S4 (алерты, подозреваемые, рёбра, упакованные сигналы на лимит
+ * C_0), но без ответа S4. Дальше модель сама запрашивает данные: платформа выполняет вызовы MCP
+ * (номера R1, R2, …) и ведёт протокол. С каждым вызовом модель отдаёт текущие гипотезы H_k.
  *
- * <p>Остановка (что раньше): {@code final_answer}; лимит шагов/токенов/времени — тогда финальный
- * запрос из запаса; «топчется» — K_stall шагов подряд та же главная гипотеза.
+ * <p>Остановка (что раньше): {@code final_answer}; лимит шагов, токенов или времени; «топчется» —
+ * K_stall шагов та же главная гипотеза без новых доказательств. Кроме первого случая, платформа
+ * требует итоговый ответ последним запросом из запаса.
  */
 @Component
-public class StepwiseInvestigator {
+public class StepwiseInvestigator implements DiagnosisStrategy {
 
-    public static final String STRATEGY = "S5-proto";
-    public static final String PROMPT_VERSION = "s5-proto-v1";
+    public static final String PROMPT_VERSION = "s5-v1";
 
     private static final Logger log = LoggerFactory.getLogger(StepwiseInvestigator.class);
-    private static final Pattern EMPTY = Pattern.compile("\"(lines|traces|series|edges|result)\":\\[]");
-    private static final Pattern TOP =Pattern.compile("TOP:\\s*([\\w.\\-]+)\\s*/\\s*([\\w_]+)");
-    private static final DateTimeFormatter RUN_TS = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").withZone(ZoneOffset.UTC);
+    private static final Pattern EMPTY = Pattern.compile("\"(lines|traces|series|edges|result|signals)\":\\[]");
+    private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {
+    };
 
     static final String SYSTEM_PROMPT = """
             You are an on-call SRE assistant diagnosing an incident in a microservice application running in
-            Kubernetes. You have read-only tools over the telemetry of the affected namespace.
+            Kubernetes. You start from a digest prepared by rules: firing alerts, suspect services ranked by
+            simple rules, call graph edges and anomaly signals [S1], [S2], ... (what differs in the incident
+            window from the baseline hour before; score 1 means very anomalous). You also have read-only tools
+            over the telemetry of the affected namespace to check what the digest does not show.
 
-            Goal: find the root-cause service and cause, not just where symptoms show up. Errors and latency
-            propagate from callees to callers: prefer the deepest anomalous service in the call graph.
+            Goal: find the service where the problem originates and its cause, not where symptoms show up.
+            Errors and latency propagate from callees to callers: prefer the deepest anomalous service.
 
             Rules:
-            - Work step by step. Before each tool call write one line:
-              TOP: <service> / <cause_group> - <what you check next and why>
-            - Every tool result is labelled with an id (R1, R2, ...). Cite these ids as evidence.
-            - Keep queries narrow (aggregated PromQL, filtered LogQL/TraceQL): tool output is truncated.
+            - The rule-based ranking is only a hint and can be wrong. The culprit may have no telemetry of its
+              own (database, queue, cache, network): then only its callers show symptoms.
+            - Work step by step, one tool call at a time. With every call fill "hypotheses" (your current 1-3
+              hypotheses, most likely first) and "next_check" (what this call checks and why).
+            - Every tool result is labelled with an id (R1, R2, ...). Cite signal ids and result ids as evidence.
+            - Do not repeat what the digest already says. Keep queries narrow (aggregated PromQL, filtered
+              LogQL/TraceQL): tool output is truncated.
             - Do not invent data. If a source is unavailable or empty, say so in "missing".
-            - When confident, or when told to stop, call final_answer with 1-3 hypotheses, most likely first.
-              cause_group is one of: %s.
+            - As soon as the evidence is sufficient, or when told to stop, call final_answer with 1-3 hypotheses,
+              most likely first. cause_group is one of: %s.
             - Recommendations: 1-3 per hypothesis, kind "check" or "fix", each with evidence ids. You never execute them.
             """.formatted(String.join(", ", AnswerSchema.CAUSE_GROUPS));
 
     private final LlmClient llm;
     private final TelemetryMcp mcp;
-    private final ProtocolStore store;
+    private final ContextBuilder context;
     private final RcaProperties props;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    public StepwiseInvestigator(LlmClient llm, TelemetryMcp mcp, ProtocolStore store, RcaProperties props) {
+    public StepwiseInvestigator(LlmClient llm, TelemetryMcp mcp, ContextBuilder context, RcaProperties props) {
         this.llm = llm;
         this.mcp = mcp;
-        this.store = store;
+        this.context = context;
         this.props = props;
     }
 
-    public RunProtocol run(Incident incident) {
-        return run(incident, props.limits());
+    @Override
+    public Set<String> ids() {
+        return Set.of("S5");
     }
 
-    public RunProtocol run(Incident incident, RcaProperties.Limits limits) {
-        RunProtocol p = new RunProtocol();
-        Instant started = Instant.now();
-        p.runId = RUN_TS.format(started) + "-" + UUID.randomUUID().toString().substring(0, 6);
-        p.incident = incident;
-        p.strategy = STRATEGY;
+    @Override
+    public void diagnose(Incident incident, String id, RunOptions options, RunProtocol p) {
+        RcaProperties.Limits d = props.limits();
+        RcaProperties.Limits limits = new RcaProperties.Limits(options.maxSteps() == null ? d.maxSteps() : options.maxSteps(),
+                options.maxInputTokens() == null ? d.maxInputTokens() : options.maxInputTokens(), d.maxTime(), d.reserveTokens(),
+                d.stallSteps(), d.maxOutputTokens());
         p.model = llm.model();
         p.promptVersion = PROMPT_VERSION;
         p.limits = limits;
-        p.startedAt = started.toString();
         long t0 = System.nanoTime();
-        try {
-            loop(incident, limits, p, t0);
-        } catch (RuntimeException e) {
-            // Протокол сохраняем и при сбое: «сломанный» запуск — тоже результат эксперимента.
-            p.error = e.getClass().getSimpleName() + ": " + e.getMessage();
-            if (p.stopReason == null) {
-                p.stopReason = "error";
-            }
-            log.warn("run {} failed", p.runId, e);
-        }
-        p.timing.put("total_seconds", Math.round((System.nanoTime() - t0) / 1e7) / 100.0);
-        store.saveRun(p);
-        return p;
+        // C_0 — лимит однократной по умолчанию, и считается он с инструкцией S4: сообщение совпадает с S4 дословно.
+        long c0 = Math.min(props.oneShot().maxInputTokens(), limits.maxInputTokens());
+        ContextBuilder.Digest digest = context.pack(incident, context.rank(incident, true, options.conditions(), p),
+                OneShotInvestigator.SYSTEM_PROMPT, c0, p);
+        loop(incident, options, limits, digest, p, t0);
     }
 
-    static String incidentPrompt(Incident inc) {
-        String alerts = inc.alerts().stream().map(StepwiseInvestigator::describe).collect(Collectors.joining("\n"));
-        return """
-                Incident %s. Firing alerts:
-                %s
-
-                Analysis window W: %s .. %s (UTC).
-                Baseline window B: %s .. %s.
-                Find the root cause.""".formatted(inc.id(), alerts, inc.window().start(), inc.window().end(),
-                inc.baseline().start(), inc.baseline().end());
-    }
-
-    private static String describe(Alert a) {
-        Map<String, String> labels = new LinkedHashMap<>(a.labels());
-        labels.remove("alertname");
-        labels.remove("severity");
-        String summary = a.annotations() == null ? "" : a.annotations().getOrDefault("summary", "");
-        return "- %s severity=%s labels=%s started=%s %s".formatted(a.name(), a.severity(), labels, a.startsAt(), summary);
-    }
-
-    private void loop(Incident incident, RcaProperties.Limits L, RunProtocol p, long t0) {
-        List<Map<String, Object>> tools = new ArrayList<>(mcp.openAiTools());
+    private void loop(Incident incident, RunOptions options, RcaProperties.Limits L, ContextBuilder.Digest digest, RunProtocol p, long t0) {
+        List<Map<String, Object>> tools = new ArrayList<>(StepTools.withStepFields(mcp.openAiTools()));
         tools.add(AnswerSchema.FINAL_TOOL);
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(Map.of("role", "system", "content", SYSTEM_PROMPT));
-        messages.add(Map.of("role", "user", "content", incidentPrompt(incident)));
-        Map<String, String> callTexts = new LinkedHashMap<>();
+        messages.add(Map.of("role", "user", "content", digest.user()));
+        Map<String, String> refTexts = new LinkedHashMap<>(digest.refTexts());
         List<String> tops = new ArrayList<>();
         List<Boolean> evidence = new ArrayList<>(); // дал ли шаг новое доказательство за главную гипотезу
         long toolsTokens = TokenEstimator.count(json.writeValueAsString(tools));
+        int refs = 0;
 
         for (int step = 1; step <= L.maxSteps(); step++) {
             long nextCost = TokenEstimator.count(json.writeValueAsString(messages)) + toolsTokens;
@@ -159,60 +136,61 @@ public class StepwiseInvestigator {
                     p.runId);
             p.addUsage(r.inputTokens(), r.cachedInputTokens(), r.outputTokens());
             p.addTime("llm_seconds", r.seconds());
-            Matcher m = TOP.matcher(r.content());
-            String top = m.find() ? m.group(1) + "/" + m.group(2) : null;
-            tops.add(top);
-            evidence.add(false);
 
-            Map<String, Object> stepRec = new LinkedHashMap<>();
-            stepRec.put("step", step);
-            stepRec.put("input_tokens", r.inputTokens());
-            stepRec.put("estimated_input_tokens", nextCost);
-            stepRec.put("output_tokens", r.outputTokens());
-            stepRec.put("thought", r.content().length() > 1500 ? r.content().substring(0, 1500) : r.content());
-            stepRec.put("top", top);
-            List<Map<String, Object>> stepCalls = new ArrayList<>();
-            stepRec.put("tool_calls", stepCalls);
-            p.steps.add(stepRec);
-            log.info("[{}] in={} out={} {}", step, r.inputTokens(), r.outputTokens(), oneLine(r.content()));
-
+            Map<String, Object> rec = new LinkedHashMap<>();
+            rec.put("step", step);
+            rec.put("input_tokens", r.inputTokens());
+            rec.put("estimated_input_tokens", nextCost);
+            rec.put("output_tokens", r.outputTokens());
+            if (!r.content().isBlank()) {
+                rec.put("thought", r.content().length() > 1500 ? r.content().substring(0, 1500) : r.content());
+            }
+            p.steps.add(rec);
             messages.add(r.message());
             if (r.toolCalls().isEmpty()) {
+                tops.add(null);
+                evidence.add(false);
                 messages.add(Map.of("role", "user", "content", "Continue with a tool call, or call final_answer."));
                 continue;
             }
 
+            // parallel_tool_calls = false: вызов в шаге один; если провайдер вернул больше — выполняем все.
+            List<Map<String, Object>> stepCalls = new ArrayList<>();
+            rec.put("tool_calls", stepCalls);
+            String top = null;
+            boolean gotEvidence = false;
             for (LlmClient.ToolCall tc : r.toolCalls()) {
                 if (AnswerSchema.FINAL_TOOL_NAME.equals(tc.name())) {
                     stepCalls.add(Map.of("name", tc.name()));
-                    p.stopReason = force == null ? "final_answer" : force;
-                    try {
-                        p.answer = json.readValue(tc.arguments(), new TypeReference<Map<String, Object>>() {
-                        });
-                        p.refCheck = RefChecker.check(p.answer, callTexts);
-                    } catch (RuntimeException e) {
-                        p.error = "broken final JSON: " + e.getMessage(); // решение 25: неудачный запуск, без повтора
-                    }
+                    finish(tc, force, refTexts, p);
                     return;
                 }
-                String ref = "R" + (p.calls.size() + 1);
+                String ref = "R" + ++refs;
                 long c0 = System.nanoTime();
                 Map<String, Object> args;
                 TelemetryMcp.Result res;
                 try {
-                    args = tc.arguments() == null || tc.arguments().isBlank() ? Map.of()
-                            : json.readValue(tc.arguments(), new TypeReference<Map<String, Object>>() {
-                            });
-                    res = mcp.call(tc.name(), args, incident.window().start(), incident.window().end());
+                    args = tc.arguments() == null || tc.arguments().isBlank() ? new LinkedHashMap<>()
+                            : new LinkedHashMap<>(json.readValue(tc.arguments(), MAP));
+                    List<Map<String, Object>> hyps = StepTools.takeHypotheses(args);
+                    String check = StepTools.takeNextCheck(args);
+                    if (!hyps.isEmpty()) {
+                        rec.put("hypotheses", hyps);
+                        top = hyps.getFirst().get("service") + "/" + hyps.getFirst().get("cause_group");
+                    }
+                    if (check != null) {
+                        rec.put("next_check", check);
+                    }
+                    res = mcp.call(tc.name(), args, incident, options.conditions());
                 } catch (RuntimeException e) {
                     args = Map.of("raw", String.valueOf(tc.arguments()));
                     res = new TelemetryMcp.Result("tool error: " + e.getMessage(), true);
                 }
                 double dt = (System.nanoTime() - c0) / 1e9;
                 p.addTime("tools_seconds", dt);
-                callTexts.put(ref, json.writeValueAsString(args) + " " + res.text());
+                refTexts.put(ref, json.writeValueAsString(args) + " " + res.text());
                 if (!res.error() && top != null && RefChecker.mentions(res.text(), top.split("/")[0]) && !looksEmpty(res.text())) {
-                    evidence.set(evidence.size() - 1, true);
+                    gotEvidence = true;
                 }
                 Map<String, Object> call = new LinkedHashMap<>();
                 call.put("id", ref);
@@ -224,13 +202,26 @@ public class StepwiseInvestigator {
                 call.put("chars", res.text().length());
                 call.put("result", res.text());
                 p.calls.add(call);
-                stepCalls.add(Map.of("id", ref, "name", tc.name(), "args", args, "ok", !res.error()));
-                log.info("    {} {}({}) -> {} chars{}", ref, tc.name(), oneLine(json.writeValueAsString(args)),
-                        res.text().length(), res.error() ? " ERROR" : "");
+                stepCalls.add(Map.of("id", ref, "name", tc.name(), "ok", !res.error()));
                 messages.add(Map.of("role", "tool", "tool_call_id", tc.id(), "content", "[" + ref + "] " + res.text()));
+                log.info("[{}] {} {}({}) top={} -> {} chars{}", step, ref, tc.name(), oneLine(json.writeValueAsString(args)), top,
+                        res.text().length(), res.error() ? " ERROR" : "");
             }
+            tops.add(top);
+            evidence.add(gotEvidence);
         }
         p.stopReason = "max_steps_no_answer";
+    }
+
+    private void finish(LlmClient.ToolCall tc, String force, Map<String, String> refTexts, RunProtocol p) {
+        p.stopReason = force == null ? "final_answer" : force;
+        try {
+            p.answer = json.readValue(tc.arguments(), MAP);
+        } catch (RuntimeException e) {
+            p.error = "broken final JSON: " + e.getMessage(); // решение 25: неудачный запуск, без повтора
+            return;
+        }
+        p.refCheck = RefChecker.check(p.answer, refTexts);
     }
 
     /**

@@ -137,6 +137,35 @@ public class K8sProvider implements ClusterProvider {
     }
 
     @Override
+    public List<K8sEvent> terminations(Instant start, Instant end) {
+        List<K8sEvent> out = new ArrayList<>();
+        for (Pod p : client.pods().inNamespace(props.namespace()).list().getItems()) {
+            String svc = labelsService(p.getMetadata().getLabels());
+            List<ContainerStatus> cs = p.getStatus().getContainerStatuses() == null ? List.of() : p.getStatus().getContainerStatuses();
+            for (ContainerStatus c : cs) {
+                if (c.getLastState() == null || c.getLastState().getTerminated() == null) {
+                    continue;
+                }
+                var term = c.getLastState().getTerminated();
+                if (term.getFinishedAt() == null) {
+                    continue;
+                }
+                Instant t = Instant.parse(term.getFinishedAt());
+                if (t.isBefore(start) || t.isAfter(end)) {
+                    continue;
+                }
+                out.add(new K8sEvent(new ServiceRef(props.cluster(), props.namespace(), svc), t, "Warning",
+                        String.valueOf(term.getReason()), "Pod/" + p.getMetadata().getName(),
+                        "container %s terminated: reason=%s exitCode=%s restarts=%d".formatted(c.getName(), term.getReason(),
+                                term.getExitCode(), c.getRestartCount()),
+                        new Provenance("k8s", "pods/" + p.getMetadata().getName() + "/lastState", c.getContainerID())));
+            }
+        }
+        out.sort(Comparator.comparing(K8sEvent::t));
+        return out;
+    }
+
+    @Override
     public Map<String, Object> health() {
         return Map.of("ok", true, "version", client.getKubernetesVersion().getGitVersion());
     }
