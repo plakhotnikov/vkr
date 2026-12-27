@@ -74,7 +74,7 @@ S2 (наивная) и S6 (HolmesGPT) в прототип 13.12 не входи�
 
 Настройки — в [application.yml](../platform/telemetry-mcp/src/main/resources/application.yml) (`vkr.signals`): $\theta = 3$, $k = 3$, шаг 30 с, окно `rate()` 2 мин, порог сигнала 0.15, веса событий K8s. Это стартовые значения: подбор на тренировочных сценариях — январь (4.8, раздел 4).
 
-## 3. Подозреваемые и упаковка (`rca-app`, пакет `oneshot`)
+## 3. Подозреваемые и упаковка (`rca-app`: `domain/ranking`, `diagnosis/digest`)
 
 **Граф** (`CallGraph`): рёбра `service_graph` за B и за W, виртуальные вершины переименованы по таблице (`postgresql → astronomy-db`, `redis → valkey-cart`), служебные (`user`, `unknown`, `otelcol-contrib`) выброшены.
 
@@ -216,8 +216,8 @@ python3 stand/summarize.py
 | S2 «в лоб» | Алерт + сырые метрики и логи до лимита, один запрос; без сигналов, нормы и графа | `NaiveInvestigator` |
 | S5 финальная | Начинает с тех же данных, что S4 (ответа S4 не видит); гипотезы и следующая проверка — на каждом шаге | `StepwiseInvestigator`, `StepTools` |
 | S6 HolmesGPT | Тот же инцидент и окно; ответ переводится в формат $H$ отдельным запросом, его затраты — отдельно | `HolmesInvestigator`, `stand/holmes/` |
-| Склейка алертов | По namespace, ожидание 2 мин; **ограничение: одна поломка в системе за раз** | `demo-values.yaml`, `AlertWebhookController` |
-| Хранение | PostgreSQL, 11 таблиц, оценка инженера по каждой гипотезе ([ER-диаграмма](4.3-storage.md)) | `InvestigationStore`, `V1__init.sql` |
+| Склейка алертов | По namespace, ожидание 2 мин; **ограничение: одна поломка в системе за раз** | `demo-values.yaml`, `AlertNotificationService` |
+| Хранение | PostgreSQL, 11 таблиц, оценка инженера по каждой гипотезе ([ER-диаграмма](4.3-storage.md)) | пакет `storage`, `V1__init.sql` |
 | Сценарии | 16 (было 4): 9 флагов, 4 Chaos Mesh, 3 kubectl; 5 тренировочных, 11 проверочных | `scenarios/` |
 | Отключённые источники | Условие запуска `disabledSources`; платформа работает на том, что осталось | `RunConditions`, `SourceGate` |
 | Граф из YAML | Второй провайдер топологии, алгоритмы не менялись | `StaticTopologyProvider`, `platform/topology/` |
@@ -324,4 +324,4 @@ INCIDENT=inc-… SERIES=src-logs STRATEGIES="S1 S4 S5" EXTRA=',"disabledSources"
 python3 stand/summarize.py trial
 ```
 
-Тесты: `mvn test` в `platform/` — 49 (25 в `telemetry-mcp`, 24 в `rca-app`); для тестов хранения нужен Docker.
+Тесты: `mvn test` в `platform/` — 147 (25 в `telemetry-mcp`, 122 в `rca-app`); для тестов с PostgreSQL нужен Docker. Код `rca-app` 27.12 переработан по замечаниям, стратегии те же: [устройство приложения](../platform/rca-app/README.md).
