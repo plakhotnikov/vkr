@@ -1,11 +1,19 @@
 server:
   port: 8090
+  shutdown: graceful
+
+# Строки журнала связаны по инциденту и запуску.
+logging:
+  pattern:
+    correlation: "[инцидент=%X{incidentId:-} запуск=%X{runId:-}] "
 
 spring:
   application:
     name: rca-app
   main:
     banner-mode: off
+  lifecycle:
+    timeout-per-shutdown-phase: 90s   # не меньше vkr.rca.background.shutdown-timeout
   datasource:
     url: ${VKR_DB_URL:jdbc:postgresql://localhost:5433/vkr}
     username: ${VKR_DB_USER:vkr}
@@ -30,6 +38,11 @@ vkr:
     auto-strategy: S4
     before: 15m
     base: 1h
+    swagger-ui: ${VKR_SWAGGER_UI:true}   # /swagger-ui.html и /openapi.yaml
+    background:              # автоматические расследования по webhook
+      parallelism: 2
+      queue-capacity: 20
+      shutdown-timeout: 60s
     llm:
       base-url: ${VKR_LLM_BASE_URL:https://api.openai.com/v1}
       api-key: ${VKR_LLM_API_KEY:${OPENAI_API_KEY:}}
@@ -37,6 +50,7 @@ vkr:
       reasoning-effort: ${VKR_LLM_REASONING_EFFORT:low}
       # temperature не задана (null). gpt-5.4-mini принимает её только при reasoning-effort=none,
       # иначе 400. Задать: VKR_RCA_LLM_TEMPERATURE=0 VKR_LLM_REASONING_EFFORT=none
+      connect-timeout: 10s
       timeout: 3m
     limits:
       max-steps: 12

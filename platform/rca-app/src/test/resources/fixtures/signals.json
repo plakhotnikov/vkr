@@ -1,0 +1,9 @@
+{"signals":[
+ {"service":"payment","type":"span","score":0.95,"summary":"span \"Charge\" errors 0% -> 50%","source":"traces"},
+ {"service":"payment","type":"k8s","score":0.9,"summary":"Deployment payment scaled 1 -> 2","source":"k8s"},
+ {"service":"checkout","type":"metric","score":1.0,"summary":"error ratio 0.1% -> 24%","source":"metrics"},
+ {"service":"checkout","type":"log","score":0.8,"summary":"new log template: failed to charge card: <*>","source":"logs"},
+ {"service":"frontend","type":"metric","score":0.9,"summary":"error ratio 0% -> 12%","source":"metrics"},
+ {"service":"cart","type":"metric","score":0.3,"summary":"p95 12ms -> 15ms","source":"metrics"},
+ {"service":"unknown","type":"metric","score":1.0,"summary":"служебная вершина: в подозреваемые не попадает","source":"metrics"}],
+ "sources":{"metrics":{"ok":true,"signals":4},"logs":{"ok":true,"signals":1,"wait_seconds":0.5},"k8s":{"ok":false,"error":"k8s api timeout"}}}

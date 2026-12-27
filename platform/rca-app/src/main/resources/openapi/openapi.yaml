@@ -1,0 +1,778 @@
+openapi: 3.0.3
+info:
+  title: VKR RCA — API расследований
+  version: 1.0.0
+  description: |
+    Приём алертов, запуск стратегий диагностики S1–S6 по инциденту, протоколы запусков, оценка инженера.
+
+    Ошибка запроса — статус 4xx/5xx и `ErrorResponse`. Неудачный эксперимент — не ошибка запроса: ответ 200,
+    протокол сохранён, `stop_reason: error`, причина — в `error_code` и `error`.
+servers:
+  - url: /
+tags:
+  - {name: Health, description: Состояние приложения}
+  - {name: Alerts, description: Webhook Alertmanager}
+  - {name: Investigations, description: Запуск стратегий}
+  - {name: Incidents, description: Инциденты}
+  - {name: Runs, description: Протоколы и сводка запусков}
+  - {name: Reviews, description: Оценка гипотез инженером}
+  - {name: Scenarios, description: Карточки сценариев}
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Состояние приложения и доступные стратегии
+      responses:
+        '200':
+          description: Приложение работает
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /alerts:
+    post:
+      tags: [Alerts]
+      operationId: receiveAlerts
+      summary: Уведомление Alertmanager по группе алертов
+      description: |
+        Первое уведомление группы создаёт инцидент и фиксирует окна W и B. Повтор ничего не меняет,
+        новые алерты той же группы дописываются как поздние. `resolved` закрывает инцидент.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AlertmanagerWebhook'}
+            example:
+              version: "4"
+              status: firing
+              receiver: rca
+              groupKey: '{}:{namespace="otel-demo"}'
+              alerts:
+                - status: firing
+                  labels: {alertname: HighErrorRate, service_name: payment, severity: critical, namespace: otel-demo}
+                  annotations: {summary: "Доля ошибок payment выше 5%"}
+                  startsAt: "2026-12-26T12:00:00Z"
+                  endsAt: "0001-01-01T00:00:00Z"
+      responses:
+        '200':
+          description: Уведомление обработано
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WebhookResult'}
+              example: {status: created, incident: inc-20261226T120200-1f0c2a9b, late_alerts: 0}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/investigations:
+    post:
+      tags: [Investigations]
+      operationId: startInvestigation
+      summary: Запустить стратегию и дождаться результата
+      description: |
+        Источник инцидента — ровно один: `incidentId`, `service` или `fromAlertmanager: true`.
+        Запрос проверяется до записи в базу: отклонённый запрос не оставляет инцидента.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StartInvestigationRequest'}
+            examples:
+              scenario:
+                summary: Сохранённый инцидент, оценка по карточке
+                value: {incidentId: inc-20261226T161744-e3a84a, strategy: S4, scenario: shipping-bad-config, series: trial}
+              manual:
+                summary: Сервис и время
+                value: {service: payment, at: "2026-12-26T12:00:00Z", strategy: S5}
+              conditions:
+                summary: Без трассировок, граф описан вручную
+                value: {incidentId: inc-20261226T161744-e3a84a, strategy: S5, disabledSources: [traces], topology: static}
+      responses:
+        '200':
+          description: Запуск завершён и сохранён — в том числе с ошибкой эксперимента
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvestigationResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+
+  /api/incidents:
+    get:
+      tags: [Incidents]
+      operationId: listIncidents
+      summary: Инциденты по времени создания
+      parameters:
+        - name: since
+          in: query
+          description: Не раньше этого момента (ISO 8601); по умолчанию — все
+          schema: {type: string, format: date-time}
+          example: "2026-12-26T16:00:00Z"
+      responses:
+        '200':
+          description: Инциденты, старые — первыми
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/IncidentSummary'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/incidents/{id}:
+    get:
+      tags: [Incidents]
+      operationId: getIncident
+      summary: Инцидент, поздние алерты и его запуски
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Инцидент
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IncidentDetails'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/runs:
+    get:
+      tags: [Runs]
+      operationId: listRuns
+      summary: Сводка — строка на запуск
+      description: Фильтры складываются; без фильтров — все запуски. Серия отдаётся целиком, без постраничной выдачи.
+      parameters:
+        - {name: incident, in: query, description: ID инцидента, schema: {type: string}}
+        - {name: scenario, in: query, description: ID карточки, schema: {type: string}, example: cart-failure}
+        - {name: strategy, in: query, description: Стратегия, schema: {type: string}, example: S4}
+        - {name: series, in: query, description: Метка серии, schema: {type: string}, example: trial}
+      responses:
+        '200':
+          description: Запуски по времени начала
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/RunSummary'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/runs/{id}:
+    get:
+      tags: [Runs]
+      operationId: getRun
+      summary: Протокол запуска целиком
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Протокол
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunDetails'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/runs/{id}/reviews:
+    get:
+      tags: [Reviews]
+      operationId: listReviews
+      summary: Оценки гипотез запуска
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Оценки по порядку гипотез; пусто, если их нет
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Review'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/hypotheses/{id}/review:
+    put:
+      tags: [Reviews]
+      operationId: saveReview
+      summary: Оценить гипотезу итогового ответа
+      description: Повторная оценка того же инженера заменяет прежнюю. Гипотезы промежуточных шагов не оцениваются (404).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID гипотезы из протокола (`answer.hypotheses[].id`)
+          schema: {type: integer, format: int64, minimum: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReviewRequest'}
+            example: {engineer: ivanov, causeCorrect: true, evidenceSupports: true, recommendationScore: 2, comment: "по делу"}
+      responses:
+        '200':
+          description: Оценка сохранена
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Acknowledgement'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/scenarios:
+    get:
+      tags: [Scenarios]
+      operationId: listScenarios
+      summary: ID карточек
+      responses:
+        '200':
+          description: ID по алфавиту
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: string}
+              example: [ad-failure, cart-failure]
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /api/scenarios/{id}:
+    get:
+      tags: [Scenarios]
+      operationId: getScenario
+      summary: Карточка сценария
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Карточка
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScenarioCard'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 200}
+
+  responses:
+    BadRequest:
+      description: Запрос отклонён, в базе ничего не изменилось
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+          example:
+            code: validation_failed
+            error: запрос не прошёл проверку
+            details: [{field: recommendationScore, message: должно быть меньше или равно 2}]
+    NotFound:
+      description: Такого объекта нет
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+          example: {code: not_found, error: нет запуска 20261226T120500-s4-1f0c2a9b, details: []}
+    InternalError:
+      description: Внутренняя ошибка; подробности — только в журнале приложения
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+          example: {code: internal_error, error: внутренняя ошибка, details: []}
+    BadGateway:
+      description: Не удалось получить активные алерты через сервер телеметрии
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+          example: {code: telemetry_unavailable, error: сервер телеметрии недоступен, details: []}
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, error, details]
+      properties:
+        code: {type: string, description: Машинный код ошибки, example: validation_failed}
+        error: {type: string, description: Безопасное сообщение для человека}
+        details:
+          type: array
+          items: {$ref: '#/components/schemas/ErrorDetail'}
+    ErrorDetail:
+      type: object
+      required: [field, message]
+      properties:
+        field: {type: string}
+        message: {type: string}
+
+    Health:
+      type: object
+      required: [ok, open_incidents, auto_investigate, auto_strategy, strategies]
+      properties:
+        ok: {type: boolean}
+        open_incidents: {type: integer, format: int64}
+        auto_investigate: {type: boolean}
+        auto_strategy: {type: string}
+        strategies: {type: array, items: {type: string}}
+
+    AlertmanagerWebhook:
+      type: object
+      description: Формат webhook Alertmanager, версия 4
+      required: [groupKey, status, alerts]
+      properties:
+        version: {type: string}
+        groupKey: {type: string, minLength: 1, description: 'Ключ группы: по нему уведомления относятся к одному инциденту'}
+        truncatedAlerts: {type: integer, format: int64}
+        status: {type: string, enum: [firing, resolved]}
+        receiver: {type: string}
+        groupLabels: {type: object, additionalProperties: {type: string}}
+        commonLabels: {type: object, additionalProperties: {type: string}}
+        commonAnnotations: {type: object, additionalProperties: {type: string}}
+        externalURL: {type: string}
+        alerts:
+          type: array
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonSetter(contentNulls = com.fasterxml.jackson.annotation.Nulls.FAIL)'
+          items: {$ref: '#/components/schemas/AlertmanagerAlert'}
+    AlertmanagerAlert:
+      type: object
+      required: [status, labels, startsAt]
+      properties:
+        status: {type: string, enum: [firing, resolved]}
+        labels: {type: object, additionalProperties: {type: string}}
+        annotations: {type: object, additionalProperties: {type: string}}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        generatorURL: {type: string}
+        fingerprint: {type: string}
+    WebhookResult:
+      type: object
+      required: [status, late_alerts]
+      properties:
+        status: {type: string, enum: [created, duplicate, resolved, ignored]}
+        incident: {type: string, nullable: true, description: ID инцидента; null — у группы нет инцидента}
+        late_alerts: {type: integer, format: int32, description: Сколько поздних алертов дописано}
+
+    StartInvestigationRequest:
+      type: object
+      properties:
+        incidentId: {type: string, minLength: 1, maxLength: 200, description: Сохранённый инцидент — те же окна}
+        service: {type: string, minLength: 1, maxLength: 200, description: Ручной запуск по сервису}
+        at: {type: string, format: date-time, description: Начало инцидента для ручного запуска; по умолчанию — сейчас}
+        fromAlertmanager: {type: boolean, description: 'Взять алерты, активные сейчас'}
+        strategy: {type: string, minLength: 1, maxLength: 20, description: S1…S6; по умолчанию — из конфигурации, example: S4}
+        maxSteps: {type: integer, format: int32, minimum: 1, maximum: 100, description: Лимит шагов S5 и S6}
+        maxInputTokens: {type: integer, format: int64, minimum: 1, maximum: 10000000, description: Лимит входных токенов C_max}
+        scenario: {type: string, minLength: 1, maxLength: 200, description: Карточка — ответ сравнивается с эталоном}
+        disabledSources:
+          type: array
+          maxItems: 4
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonSetter(contentNulls = com.fasterxml.jackson.annotation.Nulls.FAIL)'
+          description: Источники, которые считать недоступными
+          items: {$ref: '#/components/schemas/TelemetrySource'}
+        topology: {$ref: '#/components/schemas/TopologySource'}
+        series: {type: string, minLength: 1, maxLength: 200, description: Метка серии экспериментов}
+    TelemetrySource: {type: string, enum: [k8s, logs, metrics, traces]}
+    TopologySource: {type: string, enum: [none, service_graph, static]}
+    StopReason:
+      type: string
+      description: |
+        `final_answer`, `rules` — ответ получен; `max_steps`, `token_budget`, `time_budget`, `stall` — платформа
+        потребовала ответ; `max_steps_no_answer`, `no_answer`, `error` — ответа нет.
+      enum: [final_answer, rules, max_steps, token_budget, time_budget, stall, max_steps_no_answer, no_answer, error]
+    RunErrorCode:
+      type: string
+      enum: [llm_failed, llm_timeout, llm_bad_answer, llm_empty_answer, telemetry_failed, limit_too_small, holmes_failed,
+             holmes_timeout, holmes_empty_answer, internal]
+
+    InvestigationResult:
+      type: object
+      required: [run_id, strategy, incident, conditions, stop_reason, usage, timing, tool_calls]
+      properties:
+        run_id: {type: string}
+        strategy: {type: string}
+        incident: {type: string}
+        conditions: {$ref: '#/components/schemas/RunConditions'}
+        stop_reason: {$ref: '#/components/schemas/StopReason'}
+        usage: {$ref: '#/components/schemas/TokenUsage'}
+        timing: {$ref: '#/components/schemas/RunTiming'}
+        tool_calls: {type: integer, format: int32}
+        error: {type: string, nullable: true}
+        error_code: {allOf: [{$ref: '#/components/schemas/RunErrorCode'}], nullable: true}
+        context: {allOf: [{$ref: '#/components/schemas/ContextSummary'}], nullable: true}
+        answer: {allOf: [{$ref: '#/components/schemas/Answer'}], nullable: true}
+        ref_check:
+          type: array
+          nullable: true
+          items: {$ref: '#/components/schemas/ReferenceCheck'}
+        evaluation: {allOf: [{$ref: '#/components/schemas/Evaluation'}], nullable: true}
+    ContextSummary:
+      type: object
+      required: [signals_total, signals_packed, sources, suspects]
+      properties:
+        signals_total: {type: integer, format: int32}
+        signals_packed: {type: integer, format: int32}
+        sources:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/SourceStatus'}
+        suspects:
+          type: array
+          items: {$ref: '#/components/schemas/Suspect'}
+    SourceStatus:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      required: [ok]
+      properties:
+        ok: {type: boolean}
+        error: {type: string}
+        signals: {type: integer, format: int32}
+        wait_seconds: {type: number, format: double}
+        edges: {type: integer, format: int32}
+        series: {type: integer, format: int32}
+        lines: {type: integer, format: int32}
+    Suspect:
+      type: object
+      required: [service, rank, anomaly, k8s, worstCalleeAnomaly, alerted]
+      properties:
+        service: {type: string}
+        rank: {type: number, format: double}
+        anomaly: {type: number, format: double}
+        k8s: {type: boolean}
+        depth: {type: integer, format: int32, nullable: true}
+        worstCallee: {type: string, nullable: true}
+        worstCalleeAnomaly: {type: number, format: double}
+        alerted: {type: boolean}
+    RunConditions:
+      type: object
+      description: Условия, как записаны в протоколе. В старых протоколах встречаются значения, которые сейчас на входе отклоняются.
+      required: [disabledSources]
+      properties:
+        disabledSources: {type: array, items: {type: string}, example: [traces]}
+        topology: {type: string, nullable: true, example: static}
+    TokenUsage:
+      type: object
+      required: [input_tokens, cached_input_tokens, output_tokens, llm_requests]
+      properties:
+        input_tokens: {type: integer, format: int64}
+        cached_input_tokens: {type: integer, format: int64}
+        output_tokens: {type: integer, format: int64}
+        llm_requests: {type: integer, format: int32}
+    RunTiming:
+      type: object
+      required: [llm_seconds, tools_seconds, total_seconds]
+      properties:
+        llm_seconds: {type: number, format: double}
+        tools_seconds: {type: number, format: double}
+        total_seconds: {type: number, format: double}
+    Answer:
+      type: object
+      required: [hypotheses, missing]
+      properties:
+        hypotheses:
+          type: array
+          items: {$ref: '#/components/schemas/Hypothesis'}
+        missing: {type: array, items: {type: string}, description: Каких данных не хватило модели}
+    Hypothesis:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      required: [service, evidence]
+      properties:
+        id: {type: integer, format: int64, description: Только у сохранённых гипотез; по нему ставится оценка}
+        service: {type: string}
+        cause_group: {type: string, description: Группа причины; S1 её не даёт, example: code_error}
+        subtype: {type: string}
+        explanation: {type: string}
+        evidence: {type: array, items: {type: string}, description: 'Ссылки: сигналы S1… и вызовы R1…'}
+        recommendations:
+          type: array
+          items: {$ref: '#/components/schemas/Recommendation'}
+    Recommendation:
+      type: object
+      required: [kind, action, evidence]
+      properties:
+        kind: {type: string, enum: [check, fix]}
+        action: {type: string}
+        evidence: {type: array, items: {type: string}}
+    ReferenceCheck:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      required: [hypothesis, refs, exist, on_topic, unknown]
+      properties:
+        hypothesis: {type: integer, format: int32}
+        refs: {type: integer, format: int32}
+        exist: {type: integer, format: int32}
+        on_topic: {type: integer, format: int32}
+        unknown: {type: array, items: {type: string}}
+        items:
+          type: array
+          description: Отметки по ссылкам; только в ответе на запуск
+          items: {$ref: '#/components/schemas/ReferenceMark'}
+    ReferenceMark:
+      type: object
+      required: [ref, exists, on_topic]
+      properties:
+        ref: {type: string}
+        exists: {type: boolean}
+        on_topic: {type: boolean}
+    Evaluation:
+      type: object
+      required: [scenario, truth_services, answer_services, hit_at_1, hit_at_3]
+      properties:
+        scenario: {type: string}
+        split: {type: string, nullable: true}
+        truth_services: {type: array, items: {type: string}}
+        truth_cause: {type: string, nullable: true}
+        answer_services: {type: array, items: {type: string}}
+        answer_cause_1: {type: string, nullable: true}
+        hit_at_1: {type: boolean}
+        hit_at_3: {type: boolean}
+        truth_rank: {type: integer, format: int32, nullable: true}
+        cause_at_1: {type: boolean, nullable: true, description: null — стратегия причину не даёт}
+        by_step:
+          type: array
+          nullable: true
+          items: {$ref: '#/components/schemas/StepHit'}
+    StepHit:
+      type: object
+      required: [step, hit_at_1, hit_at_3]
+      properties:
+        step: {type: integer, format: int32}
+        hit_at_1: {type: boolean}
+        hit_at_3: {type: boolean}
+
+    RunSummary:
+      type: object
+      required: [run_id, incident, strategy, disabled_sources, started_at, input_tokens, output_tokens, llm_requests, refs,
+                 refs_exist, refs_on_topic]
+      properties:
+        run_id: {type: string}
+        incident: {type: string}
+        scenario: {type: string, nullable: true}
+        split: {type: string, nullable: true}
+        strategy: {type: string}
+        series: {type: string, nullable: true}
+        model: {type: string, nullable: true}
+        disabled_sources: {type: array, items: {type: string}}
+        topology: {type: string, nullable: true}
+        started_at: {type: string, format: date-time}
+        stop_reason: {allOf: [{$ref: '#/components/schemas/StopReason'}], nullable: true}
+        error: {type: string, nullable: true}
+        error_code: {allOf: [{$ref: '#/components/schemas/RunErrorCode'}], nullable: true}
+        services: {type: array, nullable: true, items: {type: string}}
+        cause: {type: string, nullable: true}
+        truth_services: {type: array, nullable: true, items: {type: string}}
+        truth_cause: {type: string, nullable: true}
+        hit_at_1: {type: boolean, nullable: true}
+        hit_at_3: {type: boolean, nullable: true}
+        cause_at_1: {type: boolean, nullable: true}
+        by_step:
+          type: array
+          nullable: true
+          items: {$ref: '#/components/schemas/StepHit'}
+        input_tokens: {type: integer, format: int64}
+        output_tokens: {type: integer, format: int64}
+        llm_requests: {type: integer, format: int32}
+        seconds: {type: number, format: double, nullable: true}
+        refs: {type: integer, format: int32}
+        refs_exist: {type: integer, format: int32}
+        refs_on_topic: {type: integer, format: int32}
+
+    RunDetails:
+      type: object
+      required: [runId, incident, strategy, conditions, startedAt, steps, calls, usage, timing]
+      properties:
+        runId: {type: string}
+        incident: {$ref: '#/components/schemas/Incident'}
+        scenario: {type: string, nullable: true}
+        strategy: {type: string}
+        series: {type: string, nullable: true}
+        conditions: {$ref: '#/components/schemas/RunConditions'}
+        model: {type: string, nullable: true}
+        promptVersion: {type: string, nullable: true}
+        limits: {allOf: [{$ref: '#/components/schemas/RunLimits'}], nullable: true}
+        startedAt: {type: string, format: date-time}
+        steps:
+          type: array
+          items: {$ref: '#/components/schemas/RunStep'}
+        calls:
+          type: array
+          items: {$ref: '#/components/schemas/ToolCall'}
+        usage: {$ref: '#/components/schemas/TokenUsage'}
+        timing: {$ref: '#/components/schemas/RunTiming'}
+        stopReason: {allOf: [{$ref: '#/components/schemas/StopReason'}], nullable: true}
+        context:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Снимок входа диагностики; состав полей зависит от стратегии и версии
+        answer: {allOf: [{$ref: '#/components/schemas/Answer'}], nullable: true}
+        refCheck:
+          type: array
+          nullable: true
+          items: {$ref: '#/components/schemas/ReferenceCheck'}
+        evaluation: {allOf: [{$ref: '#/components/schemas/Evaluation'}], nullable: true}
+        error: {type: string, nullable: true}
+        errorCode: {allOf: [{$ref: '#/components/schemas/RunErrorCode'}], nullable: true}
+    RunLimits:
+      type: object
+      required: [maxSteps, maxInputTokens, maxTime, reserveTokens, stallSteps, maxOutputTokens]
+      properties:
+        maxSteps: {type: integer, format: int32}
+        maxInputTokens: {type: integer, format: int64}
+        maxTime: {type: string, description: Длительность ISO 8601, example: PT5M}
+        reserveTokens: {type: integer, format: int64}
+        stallSteps: {type: integer, format: int32}
+        maxOutputTokens: {type: integer, format: int32}
+    RunStep:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      required: [step, input_tokens, output_tokens]
+      properties:
+        step: {type: integer, format: int32}
+        input_tokens: {type: integer, format: int64}
+        output_tokens: {type: integer, format: int64}
+        estimated_input_tokens: {type: integer, format: int64}
+        thought: {type: string}
+        finish_reason: {type: string}
+        next_check: {type: string}
+        tool_calls:
+          type: array
+          items: {$ref: '#/components/schemas/StepCall'}
+        hypotheses:
+          type: array
+          items: {$ref: '#/components/schemas/Hypothesis'}
+    StepCall:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      required: [name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        ok: {type: boolean}
+    ToolCall:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      required: [id, tool, ok]
+      properties:
+        id: {type: string, description: 'R1… — вызов модели, D1… — сбор данных платформой'}
+        step: {type: integer, format: int32}
+        tool: {type: string}
+        args: {type: object, additionalProperties: true}
+        ok: {type: boolean}
+        seconds: {type: number, format: double}
+        chars: {type: integer, format: int32}
+        result: {type: string}
+
+    IncidentSummary:
+      type: object
+      required: [id, t_run, t0, alerts]
+      properties:
+        id: {type: string}
+        t_run: {type: string, format: date-time, description: Момент приёма — конец окна W}
+        t0: {type: string, format: date-time, description: Начало самого раннего алерта}
+        alerts: {type: array, items: {type: string}, description: 'Алерт:сервис', example: ['HighErrorRate:payment']}
+    IncidentDetails:
+      type: object
+      required: [incident, late_alerts, runs]
+      properties:
+        incident: {$ref: '#/components/schemas/Incident'}
+        late_alerts:
+          type: array
+          items: {$ref: '#/components/schemas/Alert'}
+        runs:
+          type: array
+          items: {$ref: '#/components/schemas/RunSummary'}
+    Incident:
+      type: object
+      required: [id, alerts, t0, tRun, window, baseline]
+      properties:
+        id: {type: string}
+        alerts:
+          type: array
+          items: {$ref: '#/components/schemas/Alert'}
+        t0: {type: string, format: date-time}
+        tRun: {type: string, format: date-time}
+        window: {$ref: '#/components/schemas/TimeWindow'}
+        baseline: {$ref: '#/components/schemas/TimeWindow'}
+    TimeWindow:
+      type: object
+      required: [start, end]
+      properties:
+        start: {type: string, format: date-time}
+        end: {type: string, format: date-time}
+    Alert:
+      type: object
+      required: [name, labels, startsAt, status]
+      properties:
+        name: {type: string}
+        labels: {type: object, additionalProperties: {type: string}}
+        severity: {type: string, nullable: true}
+        startsAt: {type: string, format: date-time}
+        status: {type: string}
+        annotations: {type: object, additionalProperties: {type: string}}
+
+    ReviewRequest:
+      type: object
+      required: [engineer]
+      properties:
+        engineer: {type: string, minLength: 1, maxLength: 200, pattern: '.*\S.*'}
+        causeCorrect: {type: boolean, nullable: true}
+        evidenceSupports: {type: boolean, nullable: true, description: Данные подтверждают вывод}
+        recommendationScore:
+          type: integer
+          format: int32
+          nullable: true
+          minimum: 0
+          maximum: 2
+          description: 0 — не туда, 1 — полезная проверка, 2 — подходящее действие
+        comment: {type: string, nullable: true, maxLength: 10000}
+    Review:
+      type: object
+      required: [hypothesis_id, rank, service, engineer, created_at]
+      properties:
+        hypothesis_id: {type: integer, format: int64}
+        rank: {type: integer, format: int32}
+        service: {type: string}
+        engineer: {type: string}
+        cause_correct: {type: boolean, nullable: true}
+        evidence_supports: {type: boolean, nullable: true}
+        recommendation_score: {type: integer, format: int32, nullable: true}
+        comment: {type: string, nullable: true}
+        created_at: {type: string, format: date-time}
+    Acknowledgement:
+      type: object
+      required: [ok]
+      properties:
+        ok: {type: boolean}
+
+    ScenarioCard:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      required: [id, split, inject, ground_truth]
+      properties:
+        id: {type: string}
+        split: {type: string, description: train или test}
+        inject: {$ref: '#/components/schemas/ScenarioInjection'}
+        ground_truth: {$ref: '#/components/schemas/GroundTruth'}
+        expected_symptoms: {type: array, items: {type: string}}
+        expected_rules: {type: string, description: 'hit или miss: ожидание, справится ли S1'}
+    ScenarioInjection:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      required: [kind]
+      properties:
+        kind: {type: string, description: 'flag, chaos-mesh или kubectl'}
+        name: {type: string}
+        value: {type: string}
+        restart: {type: string}
+        apply: {type: string}
+        revert: {type: string}
+    GroundTruth:
+      type: object
+      x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+      properties:
+        service: {type: string}
+        services: {type: array, items: {type: string}, description: Составная поломка — засчитывается любой}
+        cause_group: {type: string}
+        subtype: {type: string}
+        reference_actions: {type: array, items: {type: string}}
